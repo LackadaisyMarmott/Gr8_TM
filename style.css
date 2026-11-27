@@ -1,0 +1,117 @@
+/* RAILMAZE: Express Logistics - Styling */
+:root {
+  --bg-color: #0b0d17;
+  --panel-bg: rgba(18, 22, 38, 0.85);
+  --accent-gold: #ffb703;
+  --accent-blue: #2196f3;
+  --accent-green: #2ecc71;
+  --accent-red: #e74c3c;
+  --border-glow: rgba(33, 150, 243, 0.3);
+  --text-primary: #f0f3f8;
+  --text-muted: #8a99ad;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-color);
+  background-image: 
+    radial-gradient(circle at 50% 30%, rgba(20, 32, 60, 0.7) 0%, transparent 70%),
+    linear-gradient(180deg, #070913 0%, #0d111d 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: auto;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+/* Vignette overlay */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at center, transparent 55%, rgba(0, 0, 0, 0.75) 100%);
+  z-index: 10;
+}
+
+/* Game Wrapper */
+#game-container {
+  position: relative;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: var(--panel-bg);
+  border-radius: 14px;
+  box-shadow: 
+    0 16px 40px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 0 30px var(--border-glow);
+  backdrop-filter: blur(10px);
+}
+
+/* Canvas Canvas Screen */
+canvas#c {
+  display: block;
+  width: min(100%, calc(100vw - 32px));
+  max-height: calc(100dvh - 72px);
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.6);
+  cursor: crosshair;
+  background: #0f1322;
+}
+
+/* Quick shortcut bar at bottom */
+.shortcut-bar {
+  margin-top: 8px;
+  display: flex;
+  max-width: min(100%, calc(100vw - 24px));
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.5px;
+}
+
+.shortcut-bar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  color: #fff;
+  font-family: monospace;
+  font-size: 10px;
+}
+
+@media (max-width: 600px) {
+  #game-container {
+    padding: 6px;
+  }
+
+  .shortcut-bar {
+    gap: 6px 10px;
+    font-size: 9px;
+  }
+}
