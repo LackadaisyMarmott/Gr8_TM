@@ -100,12 +100,42 @@
     if(ov&&stack[stack.length-1]===ov){A.back();closeTop()}
   });
 
+  /* ---------- curtain ---------- */
+  var curtain=$('#curtain'), curtainBtn=$('#curtain-open'), curtainOpen=false;
+  function openCurtain(){
+    if(curtainOpen||!curtain)return;
+    curtainOpen=true;
+    curtain.classList.add('is-open');
+    curtain.setAttribute('aria-hidden','true');
+    A.open();
+    setTimeout(function(){
+      if(!curtainOpen)return;
+      var p=$('.menu-main');
+      if(p&&p.offsetParent!==null){try{p.focus()}catch(e){}}
+    },450);
+  }
+  function closeCurtain(){
+    if(!curtain)return;
+    stack.slice().forEach(function(){closeTop()});
+    curtainOpen=false;
+    curtain.removeAttribute('aria-hidden');
+    curtain.classList.remove('is-open');
+    setTimeout(function(){
+      if(!curtainOpen&&curtainBtn){try{curtainBtn.focus()}catch(e){}}
+    },920);
+  }
+  if(curtainBtn){
+    curtainBtn.addEventListener('click',openCurtain);
+    curtainBtn.addEventListener('pointerenter',A.tick);
+    try{curtainBtn.focus()}catch(e){}
+  }
+
   /* ---------- main actions ---------- */
   var actions={
     play:function(){renderLevels();openPanel('p-play')},
     howto:function(){openPanel('p-howto')},
     settings:function(){openPanel('p-settings')},
-    exit:function(){openPanel('p-exit')}
+    exit:function(){closeCurtain()}
   };
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-action]'); if(!b)return;
@@ -113,12 +143,13 @@
   });
   $$('.hot,.menu-main,.fallback .btn').forEach(function(b){b.addEventListener('pointerenter',A.tick)});
 
-  $('#exit-yes').addEventListener('click',function(){A.click();closeTop();openPanel('p-bye')});
+  $('#exit-yes').addEventListener('click',function(){A.click();closeCurtain()});
   $('#bye-back').addEventListener('click',function(){A.open();closeTop();var p=$('.menu-main');if(p)p.focus()});
 
   /* ---------- keyboard ---------- */
   document.addEventListener('keydown',function(e){
     if(window.RailMaze&&window.RailMaze.inGame)return;
+    if(!curtainOpen)return;
     var top=stack[stack.length-1];
     if(e.key==='Escape'){ if(top&&top.id!=='p-bye'){e.preventDefault();A.back();closeTop()} return }
     if(top){
