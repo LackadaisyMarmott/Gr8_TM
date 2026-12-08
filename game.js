@@ -1,2074 +1,1050 @@
-/**
- * RAILMAZE: Express Logistics
- * Prototype Engine - Canvas 2D
- */
-'use strict';
+(function(){
+/* ===================== RailMaze: audio game (sintesis WebAudio, tanpa berkas) =====================
+   Sesuai GDD: denting logam saat rel dipasang, deru mesin uap, peluit stasiun, sirene bahaya,
+   detak jantung saat Slowing (di simulasi), BGM per tema wilayah, dan ambien kabut/alam. */
+var GA=(function(){
+  var ctx=null,sb=null,bb=null,mus=null,amb=null,eng=null,theme=null,step=0,nextT=0,nbuf=null,want=0,live=false,lastSet=0;
+  var st={run:false,speed:.5,stop:false,fire:false,slow:false,duck:false,paused:false};
+  var tm={seq:0,chuff:0,siren:0,amb:0};
 
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
+  function A(){return window.RailMaze&&window.RailMaze.audio}
+  function ready(){var a=A();if(!a)return false;ctx=a.ctx();if(!ctx)return false;sb=a.sfxBus();bb=a.bgmBus();return !!(sb&&bb)}
+  function mtof(m){return 440*Math.pow(2,(m-69)/12)}
+  function noiseSrc(){
+    if(!nbuf||nbuf.sampleRate!==ctx.sampleRate){var len=ctx.sampleRate*2,b=ctx.createBuffer(1,len,ctx.sampleRate),d=b.getChannelData(0);for(var i=0;i<len;i++)d[i]=Math.random()*2-1;nbuf=b}
+    var s=ctx.createBufferSource();s.buffer=nbuf;s.loop=true;return s;
+  }
+  function burst(dst,t,dur,type,fc,q,v,attack){
+    var s=noiseSrc(),f=ctx.createBiquadFilter(),g=ctx.createGain();
+    f.type=type;f.frequency.value=fc;f.Q.value=q||.7;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+(attack||.004));g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    s.connect(f);f.connect(g);g.connect(dst);s.start(t,Math.random()*1.5);s.stop(t+dur+.02);
+  }
+  function tone(dst,t,type,f0,f1,dur,v,attack){
+    var o=ctx.createOscillator(),g=ctx.createGain();
+    o.type=type;o.frequency.setValueAtTime(f0,t);if(f1&&f1!==f0)o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+(attack||.005));g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(g);g.connect(dst);o.start(t);o.stop(t+dur+.03);
+  }
 
-const ASSET_PATHS = {
-  background: 'assets/BG_Trailmaze.png',
-  ground: 'assets/tile/ground_empty.png',
-  trackStraight: 'assets/tile/track_straight.png',
-  trackCurve: 'assets/tile/track_curve.png',
-  trackCross: 'assets/tile/track_cross.png',
-  trackY: 'assets/tile/track_switch_y.png',
-  start: 'assets/tile/tile_beacon_green.png',
-  finish: 'assets/tile/finish_gate.png',
-  station: 'assets/tile/tile_station.png',
-  savePoint: 'assets/tile/tile_save_point.png',
-  challenge: 'assets/tile/challenge_area_hazard.png',
-  locomotive: 'assets/Loco/locomotive_right.png',
-  wagon: 'assets/Loco/wagon_container_orange.png',
-  burningWagon: 'assets/Loco/wagon_container_burning.png',
-  containerIcon: 'assets/Other/icon_container.png',
-  passengerIcon: 'assets/Other/icon_passenger.png',
-  scoreIcon: 'assets/Other/icon_score_star.png',
-  hudContainer: 'assets/UI/hud_counter_container_blank.png',
-  hudPassenger: 'assets/UI/hud_counter_passenger_blank.png',
-  hudScore: 'assets/UI/hud_score_panel_blank.png',
-  slow0: 'assets/UI/hud_slow_button_e0.png',
-  slow25: 'assets/UI/hud_slow_button_e25.png',
-  slow50: 'assets/UI/hud_slow_button_e50.png',
-  slow75: 'assets/UI/hud_slow_button_e75.png',
-  slow100: 'assets/UI/hud_slow_button_e100.png',
-  slowPressed: 'assets/UI/hud_slow_button_pressed.png',
-  fogDark: 'assets/fx/fog/fog_dark_512.png',
-  fogDense: 'assets/fx/fog/fog_dense_512.png',
-  fogWisps: 'assets/fx/fog/fog_wisps_512.png',
-  cardRobbery: 'assets/card/card_kena_begal.png',
-  cardFire: 'assets/card/card_kebakaran_gerbong.png',
-  cardMechanical: 'assets/card/card_kerusakan_mekanis.png',
-  cardExtinguisher: 'assets/card/card_apar_portable.png',
-  cardGuard: 'assets/card/card_anti_begal.png',
-  cardRepair: 'assets/card/card_repairment_portable.png',
-  cardPassengers: 'assets/card/card_lonjakan_penumpang.png',
-  cardContainer: 'assets/card/card_ekstra_kontainer.png'
+  /* ---------- efek tunggal ---------- */
+  function whistle(len,vol,pitch){            /* peluit uap: dua nada + napas */
+    if(!ready())return;pitch=pitch||1;var t=ctx.currentTime;
+    var out=ctx.createGain();out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(vol,t+.07);
+    out.gain.setValueAtTime(vol,t+len*.62);out.gain.exponentialRampToValueAtTime(.0001,t+len);out.connect(sb);
+    var bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1100*pitch;bp.Q.value=1.3;bp.connect(out);
+    var vib=ctx.createOscillator(),vg=ctx.createGain();vib.frequency.value=5.5;vg.gain.value=7*pitch;vib.connect(vg);
+    [[587,.55],[740,.45]].forEach(function(n){
+      var o=ctx.createOscillator(),g=ctx.createGain();o.type='sawtooth';
+      o.frequency.setValueAtTime(n[0]*pitch*.93,t);o.frequency.linearRampToValueAtTime(n[0]*pitch,t+.12);
+      vg.connect(o.frequency);g.gain.value=n[1];o.connect(g);g.connect(bp);o.start(t);o.stop(t+len+.05);
+    });
+    vib.start(t);vib.stop(t+len+.05);
+    var ns=noiseSrc(),nf=ctx.createBiquadFilter(),ng=ctx.createGain();nf.type='bandpass';nf.frequency.value=3000*pitch;nf.Q.value=.8;ng.gain.value=.22;
+    ns.connect(nf);nf.connect(ng);ng.connect(out);ns.start(t);ns.stop(t+len+.05);
+  }
+  function hiss(dur,vol){if(ready())burst(sb,ctx.currentTime,dur,'highpass',4200,.5,vol,.03)}
+  function clink(vol){                         /* denting logam rel dipasang */
+    if(!ready())return;var t=ctx.currentTime;
+    [[1860,1],[2790,.6],[4180,.35],[5350,.2]].forEach(function(p){
+      tone(sb,t,'sine',p[0]*(1+Math.random()*.012),0,.3*(1.25-p[1]*.4),vol*p[1],.002);
+    });
+    tone(sb,t,'sine',170,70,.12,vol*1.6,.003);
+  }
+  function siren(){                            /* sirene bahaya: dua sapuan naik-turun */
+    if(!ready())return;var t=ctx.currentTime,lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1900;lp.connect(sb);
+    tone(lp,t,'sawtooth',560,880,.5,.055,.03);tone(lp,t+.5,'sawtooth',880,560,.5,.055,.03);
+  }
+  function fanfare(){
+    if(!ready())return;var t=ctx.currentTime;whistle(.55,.16,1.25);
+    [[523,0],[659,.16],[784,.32],[1046,.5],[784,.74],[1046,.9],[1318,1.08]].forEach(function(n,i){
+      tone(sb,t+n[1]+.05,'triangle',n[0],0,i>=6?1:.28,.16,.01);tone(sb,t+n[1]+.05,'sawtooth',n[0]/2,0,i>=6?1:.28,.04,.01);
+    });
+  }
+
+  /* ---------- mesin uap (loop) ---------- */
+  function engineStart(){
+    if(eng||!ready())return;
+    var n=noiseSrc(),lp=ctx.createBiquadFilter(),gN=ctx.createGain(),o=ctx.createOscillator(),gS=ctx.createGain();
+    lp.type='lowpass';lp.frequency.value=240;lp.Q.value=.6;gN.gain.value=0;n.connect(lp);lp.connect(gN);gN.connect(sb);n.start();
+    o.type='triangle';o.frequency.value=40;gS.gain.value=0;o.connect(gS);gS.connect(sb);o.start();
+    eng={n:n,lp:lp,gN:gN,o:o,gS:gS};chuff();
+  }
+  function engineStop(){
+    if(!eng)return;var e=eng,t=ctx.currentTime;eng=null;clearTimeout(tm.chuff);
+    e.gN.gain.setTargetAtTime(0,t,.1);e.gS.gain.setTargetAtTime(0,t,.1);
+    setTimeout(function(){try{e.n.stop();e.o.stop()}catch(_){}},900);
+  }
+  function engineUpdate(){
+    if(!eng)return;var t=ctx.currentTime,run=st.run&&!st.paused,mv=run&&!st.stop,sp=st.speed;
+    eng.gN.gain.setTargetAtTime(mv?.05+sp*.08:(run?.02:0),t,.15);
+    eng.gS.gain.setTargetAtTime(mv?.10+sp*.06:(run?.035:0),t,.15);
+    eng.o.frequency.setTargetAtTime(34+sp*28,t,.2);
+    eng.lp.frequency.setTargetAtTime(170+sp*300,t,.2);
+  }
+  function chuff(){                            /* "cuh-cuh" lokomotif, makin cepat bila kereta makin cepat */
+    clearTimeout(tm.chuff);if(!eng||!ready())return;
+    if(st.run&&!st.paused&&!st.stop){
+      var t=ctx.currentTime;burst(sb,t,.14,'bandpass',420+Math.random()*90,.7,.11+st.speed*.07,.012);tone(sb,t,'sine',78,44,.11,.1,.004);
+    }
+    tm.chuff=setTimeout(chuff,1000/(2.2+st.speed*5.5));
+  }
+
+  /* ---------- ambien kabut dan alam ---------- */
+  var AMB={tutorial:['chirp','bell','creak'],fog:['foghorn','owl','creak'],fire:['foghorn','creak','bell'],expert:['foghorn','creak']};
+  function ambStart(name){
+    if(amb||!ready())return;
+    var n=noiseSrc(),bp=ctx.createBiquadFilter(),g=ctx.createGain(),l1=ctx.createOscillator(),g1=ctx.createGain(),l2=ctx.createOscillator(),g2=ctx.createGain();
+    bp.type='bandpass';bp.frequency.value=420;bp.Q.value=.9;g.gain.value=0;n.connect(bp);bp.connect(g);g.connect(bb);n.start();
+    l1.frequency.value=.11;g1.gain.value=170;l1.connect(g1);g1.connect(bp.frequency);l1.start();
+    l2.frequency.value=.07;g2.gain.value=.012;l2.connect(g2);g2.connect(g.gain);l2.start();
+    g.gain.setTargetAtTime(.04,ctx.currentTime,1.5);
+    amb={n:n,g:g,l1:l1,l2:l2,list:AMB[name]||AMB.fog};ambNext();
+  }
+  function ambStop(){
+    clearTimeout(tm.amb);if(!amb)return;var a=amb,t=ctx.currentTime;amb=null;a.g.gain.setTargetAtTime(0,t,.25);
+    setTimeout(function(){try{a.n.stop();a.l1.stop();a.l2.stop()}catch(_){}},1500);
+  }
+  function ambNext(){clearTimeout(tm.amb);if(!amb)return;tm.amb=setTimeout(function(){if(amb&&!st.paused)ambEvent(amb.list[Math.floor(Math.random()*amb.list.length)]);ambNext()},7000+Math.random()*11000)}
+  function ambEvent(k){
+    if(!ready())return;var t=ctx.currentTime+.05;
+    if(k==='foghorn'){var lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=380;lp.connect(bb);tone(lp,t,'sawtooth',112,98,2.4,.07,.5);tone(lp,t,'sine',56,49,2.4,.09,.5)}
+    else if(k==='owl'){tone(bb,t,'sine',490,430,.3,.05,.05);tone(bb,t+.42,'sine',470,400,.55,.05,.06)}
+    else if(k==='bell'){[[520,.05],[1170,.025],[1590,.015]].forEach(function(p){tone(bb,t,'sine',p[0],0,2.6,p[1],.004)})}
+    else if(k==='creak'){var s=noiseSrc(),f=ctx.createBiquadFilter(),g=ctx.createGain();f.type='bandpass';f.Q.value=9;f.frequency.setValueAtTime(720,t);f.frequency.exponentialRampToValueAtTime(380,t+.7);
+      g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.06,t+.1);g.gain.exponentialRampToValueAtTime(.0001,t+.75);s.connect(f);f.connect(g);g.connect(bb);s.start(t);s.stop(t+.8)}
+    else if(k==='chirp'){for(var i=0;i<3;i++)tone(bb,t+i*.13,'sine',2300+i*150,3200+i*150,.09,.025,.01)}
+  }
+
+  /* ---------- musik generatif per tema ---------- */
+  function pat(list){var a=[];for(var i=0;i<16;i++)a.push(list.indexOf(i)>=0?1:0);return a}
+  var TH={
+    tutorial:{bpm:88,padV:.05,padLP:1500,bassWave:'triangle',bassV:.16,arpWave:'triangle',arpV:.07,echo:.35,
+      chords:[[48,52,55,60],[45,48,52,57],[41,45,48,53],[43,47,50,55]],
+      bass:[1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0],arp:[0,2,1,2,3,2,1,2,0,2,1,2,3,2,1,-1],
+      kick:pat([]),snare:pat([]),hat:pat([2,6,10,14]),hatV:.018},
+    fog:{bpm:70,padV:.07,padLP:700,bassWave:'sine',bassV:.2,arpWave:'sine',arpV:.07,echo:.4,
+      chords:[[45,48,52,57],[41,45,48,53],[38,41,45,50],[40,44,47,52]],
+      bass:[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],arp:[-1,-1,2,-1,-1,-1,1,-1,-1,3,-1,-1,-1,0,-1,-1],
+      kick:pat([0,6]),snare:pat([]),hat:pat([]),kickV:.17},
+    fire:{bpm:104,padV:.045,padLP:1100,bassWave:'sawtooth',bassV:.13,arpWave:'square',arpV:.035,
+      chords:[[38,41,45,50],[34,38,41,46],[36,40,43,48],[33,37,40,45]],
+      bass:[1,0,1,0,1,0,1,0,1,0,1,0,1,0,2,0],arp:[0,-1,2,-1,1,-1,3,-1,0,-1,2,-1,3,-1,1,-1],
+      kick:pat([0,8,10]),snare:pat([4,12]),hat:pat([2,6,10,14]),kickV:.28,snareV:.09,hatV:.03},
+    expert:{bpm:126,padV:.04,padLP:1400,bassWave:'sawtooth',bassV:.14,arpWave:'sawtooth',arpV:.03,arpOct:12,
+      chords:[[40,43,47,52],[36,40,43,48],[38,42,45,50],[35,39,42,47]],
+      bass:[1,0,1,1,1,0,1,0,1,0,1,1,1,0,2,0],arp:[0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3],
+      kick:pat([0,4,8,12]),snare:pat([4,12]),hat:pat([2,6,10,14]),kickV:.3,snareV:.1,hatV:.035}
+  };
+  function themeFor(L){return L<=2?'tutorial':L<=5?'fog':L<=8?'fire':'expert'}
+
+  function vPad(d,ch,t,dur){
+    var lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=theme.padLP;lp.connect(d);
+    for(var i=1;i<ch.length;i++)[-7,7].forEach(function(dt){
+      var o=ctx.createOscillator(),g=ctx.createGain();o.type='sawtooth';o.frequency.value=mtof(ch[i]);o.detune.value=dt;
+      g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(theme.padV/2,t+.7);g.gain.setValueAtTime(theme.padV/2,t+dur-.5);g.gain.linearRampToValueAtTime(0,t+dur+.2);
+      o.connect(g);g.connect(lp);o.start(t);o.stop(t+dur+.25);
+    });
+  }
+  function vBass(d,f,t,dur){
+    var o=ctx.createOscillator(),lp=ctx.createBiquadFilter(),g=ctx.createGain();o.type=theme.bassWave;o.frequency.value=f;lp.type='lowpass';lp.frequency.value=520;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(theme.bassV,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(lp);lp.connect(g);g.connect(d);o.start(t);o.stop(t+dur+.03);
+  }
+  function vArp(d,f,t,dur){
+    var lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2600;lp.connect(d);
+    tone(lp,t,theme.arpWave,f,0,dur,theme.arpV,.004);
+    if(theme.echo)tone(lp,t+60/theme.bpm*.75,theme.arpWave,f,0,dur,theme.arpV*theme.echo,.004);
+  }
+  function sched(s,t){
+    var T=theme,d=mus.inn,k=s&15,ch=T.chords[(s>>4)&3],spb=60/T.bpm/4;
+    if(k===0)vPad(d,ch,t,spb*16);
+    if(T.bass[k])vBass(d,mtof(ch[0]+(T.bass[k]===2?12:0)),t,spb*1.7);
+    if(T.arp[k]>=0)vArp(d,mtof(ch[T.arp[k]%ch.length]+12+(T.arpOct||0)),t,spb*1.9);
+    if(T.kick[k]){tone(d,t,'sine',125,42,.2,T.kickV||.2,.003);burst(d,t,.02,'highpass',3000,.5,.03)}
+    if(T.snare[k]){burst(d,t,.14,'bandpass',1900,.7,T.snareV||.08);tone(d,t,'triangle',190,120,.08,(T.snareV||.08)*.5,.002)}
+    if(T.hat[k])burst(d,t,.04,'bandpass',9000,.8,(T.hatV||.025)*(k%4===2?1:.6));
+  }
+  function seqTick(){
+    if(!mus||!ready())return;var now=ctx.currentTime;if(nextT<now-.2)nextT=now+.05;
+    while(nextT<now+.35){sched(step,nextT);nextT+=60/theme.bpm/4;step++}
+  }
+  function musicStart(name){
+    musicOff(true);if(!ready())return;theme=TH[name]||TH.fog;step=0;nextT=ctx.currentTime+.15;
+    var inn=ctx.createGain(),lp=ctx.createBiquadFilter(),out=ctx.createGain();
+    inn.gain.value=.6;lp.type='lowpass';lp.frequency.value=14000;lp.Q.value=.5;out.gain.value=0;
+    inn.connect(lp);lp.connect(out);out.connect(bb);out.gain.setTargetAtTime(1,ctx.currentTime,.8);
+    mus={inn:inn,lp:lp,out:out};tm.seq=setInterval(seqTick,100);seqTick();
+  }
+  function musicOff(fast){
+    clearInterval(tm.seq);if(!mus||!ctx)return;var m=mus,t=ctx.currentTime;mus=null;
+    m.out.gain.cancelScheduledValues(t);m.out.gain.setTargetAtTime(0,t,fast?.05:.4);
+    setTimeout(function(){try{m.out.disconnect()}catch(_){}},fast?500:3000);
+  }
+
+  /* ---------- kendali dari game ---------- */
+  function start(L){
+    want=L;var a=A();
+    if(!ready()){return}
+    live=true;a.setDrone&&a.setDrone(false);
+    var th=themeFor(L);musicStart(th);ambStart(th);engineStart();
+  }
+  function stop(){
+    want=0;live=false;musicOff();ambStop();engineStop();clearTimeout(tm.siren);tm.siren=0;
+    var a=A();a&&a.setDrone&&a.setDrone(true);
+  }
+  function sirenLoop(){
+    tm.siren=0;if(!live||!st.fire||!st.run||st.paused)return;siren();tm.siren=setTimeout(sirenLoop,1700);
+  }
+  function set(o){
+    for(var k in o)st[k]=o[k];
+    if(want&&!live)start(want);                      /* konteks audio baru terbuka: mulai sekarang */
+    if(!live||!ctx)return;
+    var t=ctx.currentTime;if(t-lastSet<.08)return;lastSet=t;
+    engineUpdate();
+    if(mus){
+      mus.lp.frequency.setTargetAtTime(st.slow?650:14000,t,.15);
+      mus.inn.gain.setTargetAtTime(st.paused?.15:st.duck?.3:.6,t,.2);
+    }
+    if(amb)amb.g.gain.setTargetAtTime(st.paused?.012:.04,t,.3);
+    if(st.fire&&st.run&&!st.paused&&!tm.siren)sirenLoop();
+  }
+  return {whistle:whistle,hiss:hiss,clink:clink,siren:siren,fanfare:fanfare,start:start,stop:stop,set:set,musicOff:function(){musicOff()},themeFor:themeFor};
+})();
+
+/* ===================== RailMaze: data & level generator ===================== */
+var DX=[0,1,0,-1], DY=[-1,0,1,0];            // arah 0=N 1=E 2=S 3=W
+function B(d){return 1<<d}
+function opp(d){return (d+2)&3}
+function rotMask(m){return ((m<<1)&15)|(m>>3)}
+function popc(m){return (m&1)+((m>>1)&1)+((m>>2)&1)+((m>>3)&1)}
+var PIECES={S:5,C:3,T:11,X:15};
+var PNAME={S:'Lurus',C:'Belok',T:'Wesel',X:'Persimpangan'};
+var SPEEDS=[0.35,0.375,0.425,0.45,0.475,0.525,0.55,0.575,0.65,0.7];   // petak per detik
+var BEST_KEY='railmaze.best';
+
+var CARDS={
+  begal:{name:'Kena Begal',good:false,desc:'Kehilangan 50% penumpang dan 1 kontainer'},
+  fire:{name:'Kebakaran Gerbong',good:false,desc:'Kehilangan 1 kontainer tiap 10 langkah'},
+  mech:{name:'Kerusakan Mekanis',good:false,desc:'Langsung kehilangan 1 kontainer'},
+  apar:{name:'APAR Portable',good:true,desc:'Memadamkan kebakaran otomatis (1x pakai)'},
+  anti:{name:'Anti-Begal',good:true,desc:'Menggagalkan Kena Begal (1x pakai)'},
+  repair:{name:'Repairment Portable',good:true,desc:'Mencegah Kerusakan Mekanis (1x pakai)'},
+  surge:{name:'Lonjakan Penumpang',good:true,desc:'+10 penumpang'},
+  extra:{name:'Ekstra Kontainer',good:true,desc:'+1 kontainer'}
 };
 
-const assets = {};
-for (const [name, path] of Object.entries(ASSET_PATHS)) {
-  const image = new Image();
-  image.onerror = () => console.warn(`RailMaze asset failed to load: ${path}`);
-  image.src = path;
-  assets[name] = image;
+function cfgFor(L){
+  L=Math.max(1,Math.min(10,L|0));
+  var i=L-1;
+  return {
+    level:L, grid:L<=2?12:L<=5?15:L<=8?18:20, speed:SPEEDS[i],
+    fog:L<=2?'thin':'thick',
+    stations:[1,1,2,2,2,2,2,2,3,4][i],
+    required:[0,0,0,0,0,0,0,0,2,3][i],
+    saves:[0,0,1,1,1,2,2,2,2,2][i],
+    challenges:[0,0,2,2,3,3,3,3,3,4][i],
+    braid:[0,0,.04,.04,.06,.12,.12,.14,.16,.18][i],
+    bad:L<6?['mech']:['mech','fire','begal']
+  };
 }
 
-function drawAsset(name, x, y, width, height) {
-  const image = assets[name];
-  if (!image || !image.complete || !image.naturalWidth) return false;
-  ctx.drawImage(image, x, y, width, height);
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function shuffle(arr,r){for(var i=arr.length-1;i>0;i--){var j=Math.floor(r()*(i+1)),t=arr[i];arr[i]=arr[j];arr[j]=t}return arr}
+function dirBetween(a,b,n){var dx=(b%n)-(a%n),dy=((b/n)|0)-((a/n)|0);return dx===1?1:dx===-1?3:dy===1?2:0}
+
+/* Labirin: sel kasar di koordinat ganjil, penghubung di koordinat genap (DFS), lalu "braid" untuk jalur bercabang. */
+function buildLevel(L){
+  var cfg=cfgFor(L), n=cfg.grid, r=mulberry(L*7919+104729), c=Math.floor((n-1)/2);
+  var wall=new Uint8Array(n*n); for(var q=0;q<n*n;q++)wall[q]=1;
+  function ci(i,j){return (2*j+1)*n+(2*i+1)}
+  var seen=new Uint8Array(c*c), stack=[[0,0]]; seen[0]=1; wall[ci(0,0)]=0;
+  while(stack.length){
+    var t=stack[stack.length-1], opts=[];
+    for(var d=0;d<4;d++){var ni=t[0]+DX[d],nj=t[1]+DY[d]; if(ni>=0&&nj>=0&&ni<c&&nj<c&&!seen[nj*c+ni])opts.push(d)}
+    if(!opts.length){stack.pop();continue}
+    var pd=opts[Math.floor(r()*opts.length)], mi=t[0]+DX[pd], mj=t[1]+DY[pd];
+    wall[(2*t[1]+1+DY[pd])*n+(2*t[0]+1+DX[pd])]=0; wall[ci(mi,mj)]=0; seen[mj*c+mi]=1; stack.push([mi,mj]);
+  }
+  for(var j=0;j<c;j++)for(var i=0;i<c;i++)for(var e=1;e<=2;e++){
+    var ai=i+DX[e],aj=j+DY[e]; if(ai>=c||aj>=c)continue;
+    var wi=(2*j+1+DY[e])*n+(2*i+1+DX[e]); if(wall[wi]&&r()<cfg.braid)wall[wi]=0;
+  }
+  // BFS dari start
+  var start=1*n+1, dist=new Int16Array(n*n), par=new Int32Array(n*n), qu=[start];
+  for(q=0;q<n*n;q++){dist[q]=-1;par[q]=-1} dist[start]=0;
+  for(var h=0;h<qu.length;h++){
+    var cur=qu[h],cx=cur%n,cy=(cur/n)|0;
+    for(d=0;d<4;d++){var x=cx+DX[d],y=cy+DY[d]; if(x<0||y<0||x>=n||y>=n)continue; var ni2=y*n+x; if(wall[ni2]||dist[ni2]>=0)continue; dist[ni2]=dist[cur]+1;par[ni2]=cur;qu.push(ni2)}
+  }
+  var fin=start,fd=-1;
+  for(j=0;j<c;j++)for(i=0;i<c;i++){var k=ci(i,j); if(dist[k]>fd||(dist[k]===fd&&r()<.5)){fd=dist[k];fin=k}}
+  var path=[]; for(var p=fin;p>=0;p=par[p])path.push(p); path.reverse();
+  var d0=dirBetween(path[0],path[1],n);
+  var rail=new Uint8Array(n*n), beac=[]; for(q=0;q<n*n;q++)beac.push(null);
+  function axis(dir){return (dir&1)?10:5}
+  rail[path[0]]=axis(d0); rail[path[1]]=axis(d0);
+  // beacon di petak penghubung lurus pada rute terpendek
+  var cands=[]; for(i=3;i<path.length-2;i++){var px=path[i]%n,py=(path[i]/n)|0; if(((px&1)===0)!==((py&1)===0))cands.push(i)}
+  var types=[]; for(i=0;i<cfg.stations;i++)types.push('station');
+  var rest=[]; for(i=0;i<cfg.saves;i++)rest.push('save'); for(i=0;i<cfg.challenges;i++)rest.push('challenge');
+  shuffle(rest,r); var maxB=Math.max(cfg.stations,Math.floor(cands.length*.75));
+  types=shuffle(types.concat(rest).slice(0,maxB),r);
+  var used={}, m=types.length;
+  for(var b=0;b<m;b++){
+    var ti=Math.round((b+.5)/m*cands.length-.5); ti=Math.max(0,Math.min(cands.length-1,ti));
+    while(used[ti]&&ti<cands.length-1)ti++; while(used[ti]&&ti>0)ti--; used[ti]=1;
+    var pi=path[cands[ti]], bx=pi%n;
+    beac[pi]={type:types[b]}; rail[pi]=(bx&1)===0?10:5;
+  }
+  var nSt=0; for(i=0;i<types.length;i++)if(types[i]==='station')nSt++;
+  // hitung kebutuhan rel dan susun dek
+  var nS=0,nC=0;
+  for(i=0;i<path.length-1;i++){
+    if(rail[path[i]])continue;
+    var din=dirBetween(path[i-1],path[i],n), dout=dirBetween(path[i],path[i+1],n);
+    if(din===dout)nS++; else nC++;
+  }
+  var deck=[], cs=Math.ceil(nS*1.3)+3, cc=Math.ceil(nC*1.3)+3, ct=2+((L/3)|0);
+  for(i=0;i<cs;i++)deck.push('S'); for(i=0;i<cc;i++)deck.push('C'); for(i=0;i<ct;i++)deck.push('T'); deck.push('X','X');
+  shuffle(deck,r);
+  var iS=deck.indexOf('S'), iC=deck.indexOf('C'); var tmp=deck[0];deck[0]=deck[iS];deck[iS]=tmp; tmp=deck[1];deck[1]=deck[iC];deck[iC]=tmp;
+  var maxLeft=deck.length-(nS+nC), base=(2+nSt)*500+nSt*750;
+  function r50(v){return Math.round(v/50)*50}
+  var starT=[r50(base*.4), r50(base*.7+maxLeft*8), r50(base*.95+maxLeft*18)];
+  return {cfg:cfg,n:n,wall:wall,rail:rail,beac:beac,path:path,start:start,fin:fin,d0:d0,deck:deck,need:nS+nC,starT:starT};
+}
+
+/* ===================== RailMaze: simulasi & aturan ===================== */
+var S=null, G={tscale:1};
+
+function newGame(L){
+  var lvl=buildLevel(L), n=lvl.n, sx=lvl.start%n, sy=(lvl.start/n)|0;
+  S={
+    lvl:lvl,cfg:lvl.cfg,n:n,L:L,
+    wall:lvl.wall,rail:Uint8Array.from(lvl.rail),sw:new Uint8Array(n*n),
+    beac:lvl.beac.map(function(b,i){return b?{type:b.type,used:false,ph:(i*37)%7}:null}),
+    explored:new Uint8Array(n*n),known:new Uint8Array(n*n),
+    phase:'preview',t:0,pv:0,cd:5,paused:false,endT:0,reason:'',final:null,
+    loco:{x:sx,y:sy,tx:sx,ty:sy,dir:lvl.d0,p:0,moving:false,checked:false,stop:0},
+    trail:[{x:sx,y:sy}],
+    containers:2,passengers:0,energy:100,hold:false,slowing:false,fast:false,
+    fire:false,fireSteps:0,items:{apar:false,anti:false,repair:false},
+    stationsVisited:0,steps:0,
+    deck:lvl.deck.slice(),slots:[null,null,null],sel:0,placed:0,mine:{},visited:{},erase:false,
+    rou:null,cam:{x:lvl.fin%n+.5,y:((lvl.fin/n)|0)+.5},hover:null,
+    flash:{}, uiDirty:true
+  };
+  S.visited[sy*n+sx]=1;
+  refill();
+  return S;
+}
+/* Isi slot kosong dari dek. Agar pemain tidak pernah buntu, tiga antrean selalu memuat minimal
+   satu rel lurus dan satu rel belok selama dek masih punya (urutan lain tetap acak). */
+function refill(){
+  for(var i=0;i<3;i++)if(!S.slots[i]&&S.deck.length){
+    var hasS=false,hasC=false;
+    for(var j=0;j<3;j++){var o=S.slots[j];if(o){if(o.t==='S')hasS=true;else if(o.t==='C')hasC=true}}
+    var want=!hasS?'S':!hasC?'C':null,k=want?S.deck.indexOf(want):-1;
+    var t=S.deck.splice(k>=0?k:0,1)[0]; S.slots[i]={t:t,m:PIECES[t]};
+  }
+  S.uiDirty=true;
+}
+function deckLeft(){var c=S.deck.length;for(var i=0;i<3;i++)if(S.slots[i])c++;return c}
+function liveScore(){return Math.max(0,S.containers*500+S.passengers*100+deckLeft()*50)}
+function locoPos(){var L=S.loco;return {x:L.x+(L.tx-L.x)*L.p+.5,y:L.y+(L.ty-L.y)*L.p+.5}}
+
+function exitDir(m,head,sw){
+  var entry=opp(head),ex=[];
+  for(var d=0;d<4;d++)if((m&B(d))&&d!==entry)ex.push(d);
+  if(!ex.length)return -1;
+  if(popc(m)===4)return head;
+  if(ex.length===1)return ex[0];
+  var order=[]; if(ex.indexOf(head)>=0)order.push(head);
+  for(var k=0;k<ex.length;k++)if(ex[k]!==head)order.push(ex[k]);
+  return order[sw%order.length];
+}
+
+/* ---------- input aksi ---------- */
+function canAct(){return S&&!S.paused&&(S.phase==='countdown'||S.phase==='running')}
+function selectSlot(i){if(S&&S.slots[i]){S.sel=i;S.erase=false;S.uiDirty=true;sfx('tick')}}
+function toggleErase(v){if(!S)return;S.erase=v==null?!S.erase:!!v;S.uiDirty=true;sfx('tick')}
+function toggleFast(v){
+  if(!S||S.paused)return;
+  if(S.phase!=='preview'&&S.phase!=='countdown'&&S.phase!=='running')return;
+  S.fast=v==null?!S.fast:!!v;S.uiDirty=true;sfx('tick');
+}
+function rotateSlot(i){
+  if(!S)return; if(i==null)i=S.sel; var s=S.slots[i]; if(!s)return;
+  s.m=rotMask(s.m); S.uiDirty=true; sfx('rotate');
+}
+function placeAt(x,y){
+  if(!canAct())return 'x';
+  var n=S.n; if(x<0||y<0||x>=n||y>=n)return 'x';
+  var i=y*n+x, L=S.loco;
+  if(S.rail[i]&&popc(S.rail[i])===3){S.sw[i]^=1;sfx('switch');S.flash[i]=.35;return 'switch'}
+  if(S.rail[i]||S.beac[i]||i===S.lvl.fin||(x===L.x&&y===L.y))return 'x';
+  var sl=S.slots[S.sel]; if(!sl){sfx('deny');return 'x'}
+  if(S.wall[i]){
+    S.slots[S.sel]=null; S.known[i]=1; S.flash[i]=.5; refill();
+    sfx('deny'); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Dinding! Rel terbuang','#e5705d'); return 'wall';
+  }
+  S.rail[i]=sl.m; S.mine[i]=sl.t; S.slots[S.sel]=null; S.placed++; S.flash[i]=.3; refill();
+  for(var k=0;k<3;k++){var j=(S.sel+k)%3; if(S.slots[j]){S.sel=j;break}}
+  sfx('place'); burst(x+.5,y+.5,'spark'); return 'placed';
+}
+/* Batalkan rel yang dipasang pemain: kepingan kembali ke dek (sisa rel tetap terhitung di skor).
+   Tidak berlaku untuk rel awal, rel yang pernah dilewati kereta, atau petak yang sedang dilewati. */
+function eraseAt(x,y){
+  if(!canAct())return 'x';
+  var n=S.n; if(x<0||y<0||x>=n||y>=n)return 'x';
+  var i=y*n+x,L=S.loco,t=S.mine[i];
+  if(!t){ if(S.rail[i]){sfx('deny');popText(x+.5,y+.5,'Rel awal tidak bisa dibatalkan','#e5705d');return 'fixed'} return 'x' }
+  if(S.visited[i]||(x===L.x&&y===L.y)||(L.moving&&x===L.tx&&y===L.ty)){sfx('deny');popText(x+.5,y+.5,'Sedang dilewati kereta','#e5705d');return 'busy'}
+  S.rail[i]=0; S.sw[i]=0; delete S.mine[i]; S.placed--; S.flash[i]=.3;
+  S.deck.unshift(t); refill();
+  sfx('undo'); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Rel dibatalkan','#f6d78a'); return 'erased';
+}
+
+/* ---------- gerak kereta ---------- */
+function crash(reason,x,y){
+  if(S.phase==='crash')return false;
+  var p=locoPos(); S.phase='crash'; S.reason=reason; S.endT=1.25; S.slowing=false; S.fast=false;
+  if(x!=null&&S.wall[y*S.n+x])S.known[y*S.n+x]=1;
+  burst(p.x,p.y,'boom'); shake(.5); sfx('crash'); return false;
+}
+function loseGame(reason){
+  if(S.phase==='crash')return;
+  var p=locoPos(); S.phase='crash'; S.reason=reason; S.endT=1.0; S.slowing=false; S.fast=false; burst(p.x,p.y,'boom'); shake(.35); sfx('crash');
+}
+function validate(){
+  var L=S.loco,x=L.tx,y=L.ty,n=S.n;
+  if(x<0||y<0||x>=n||y>=n||S.wall[y*n+x])return crash('wall',x,y);
+  var i=y*n+x;
+  if(i===S.lvl.fin){ if(S.stationsVisited<S.cfg.required)return crash('gate'); return true }
+  var m=S.rail[i];
+  if(!m)return crash('norail');
+  if(!(m&B(opp(L.dir))))return crash('derail');
+  var t=S.trail;
+  for(var k=1;k<=S.containers&&k<t.length;k++){var q=t[t.length-1-k];if(q.x===x&&q.y===y)return crash('self')}
   return true;
 }
-
-let audioContext = null;
-
-function playCheckpointBeep(kind) {
-  try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioContext) audioContext = new AudioContextClass();
-    if (audioContext.state === 'suspended') audioContext.resume();
-
-    const frequency = { station: 660, save: 880, challenge: 520, finish: 1040 }[kind] || 660;
-    const startAt = audioContext.currentTime;
-    const notes = kind === 'finish' ? [frequency, frequency * 1.25, frequency * 1.5] : [frequency, frequency * 1.25];
-    notes.forEach((note, index) => {
-      const start = startAt + index * 0.12;
-      const oscillator = audioContext.createOscillator();
-      const volume = audioContext.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(note, start);
-      volume.gain.setValueAtTime(0.0001, start);
-      volume.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
-      volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
-      oscillator.connect(volume);
-      volume.connect(audioContext.destination);
-      oscillator.start(start);
-      oscillator.stop(start + 0.1);
-    });
-  } catch (error) {
-    console.warn('RailMaze checkpoint sound unavailable:', error);
+function beginMove(){
+  var L=S.loco; L.tx=L.x+DX[L.dir]; L.ty=L.y+DY[L.dir]; L.p=0; L.moving=true; L.checked=false;
+}
+function loseContainer(txt){
+  S.containers--;
+  var p=locoPos(); popText(p.x,p.y-.4,txt||'-1 kontainer','#e5705d'); burst(p.x,p.y,'debris'); sfx('loss'); S.uiDirty=true;
+}
+function arrive(){
+  var L=S.loco,n=S.n; L.x=L.tx; L.y=L.ty; L.moving=false; L.p=0;
+  S.trail.push({x:L.x,y:L.y}); if(S.trail.length>60)S.trail.shift();
+  S.steps++; sfx('chug');
+  var i=L.y*n+L.x; S.visited[i]=1;
+  if(S.fire){S.fireSteps++; if(S.fireSteps>=10){S.fireSteps=0;loseContainer('Terbakar! -1 kontainer')}}
+  if(S.containers<0){loseGame('minus');return}
+  if(i===S.lvl.fin){winGame();return}
+  var ex=exitDir(S.rail[i],L.dir,S.sw[i]);
+  if(ex<0){crash('derail');return}
+  L.dir=ex;
+  var b=S.beac[i];
+  if(b&&!b.used){
+    b.used=true; var cx=L.x+.5,cy=L.y+.5;
+    if(b.type==='station'){
+      var add=5+Math.floor(Math.random()*6); S.containers++; S.passengers+=add; S.stationsVisited++; L.stop=1.5;
+      popText(cx,cy-.5,'+1 kontainer  +'+add+' penumpang','#4aa8ff'); burst(cx,cy,'steam'); sfx('station');
+      if(S.cfg.required&&S.stationsVisited===S.cfg.required)popText(cx,cy-1.1,'Gerbang finis terbuka!','#f6d78a');
+    }else if(b.type==='save'){
+      var had=S.fire||S.items.apar||S.items.anti||S.items.repair;
+      S.fire=false;S.fireSteps=0;S.items.apar=S.items.anti=S.items.repair=false;
+      popText(cx,cy-.5,had?'Semua status dihapus':'Save Point: bersih','#58d68d'); burst(cx,cy,'pulse'); sfx('save');
+    }else if(b.type==='challenge')startRoulette();
+    S.uiDirty=true;
+  }
+}
+function moveLoco(dt){
+  var L=S.loco;
+  if(L.stop>0){L.stop-=dt;return}
+  var adv=S.cfg.speed*(S.fast?2:1)*(S.slowing?.5:1)*dt, guard=0;
+  while(adv>0&&S.phase==='running'&&guard++<8){
+    if(!L.moving)beginMove();
+    if(!L.checked&&L.p>=.5){if(!validate())return; L.checked=true}
+    if(!L.checked&&L.p+adv>=.5){adv-=.5-L.p;L.p=.5;continue}
+    if(L.p+adv>=1){adv-=1-L.p;L.p=1;arrive();if(L.stop>0||S.phase!=='running')return;continue}
+    L.p+=adv;adv=0;
   }
 }
 
-// ── Configuration & Grid ──
-const COLS = 12, ROWS = 12, BASE_CELL = 56;
-let CELL = BASE_CELL, CW = 700, CH = 750;
-const HUD_T = 54, HUD_B = 84;
-const TRAIN_SPD = 0.58, SLOW_F = 0.5, FAST_F = 2.0;
-const WAGON_SPACING = 0.68;
-const E_MAX = 100, E_DRAIN = 28, E_RECH = 14;
-const FOG_R = 3;
-const PREP_DELAY = 5;
-const STATION_STOP = 1.5;
-const MAP_SCORE_CAP = 5000;
-const BASE_BAD_CARD_CHANCE = 3 / 8;
-const MAX_BAD_CARD_CHANCE = 0.65;
+/* ---------- kartu acak ---------- */
+function startRoulette(){
+  var pool=['apar','anti','repair','surge','extra'].concat(S.cfg.bad), card=pool[Math.floor(Math.random()*pool.length)];
+  S.phase='roulette'; S.rou={t:0,card:card,shown:null,done:false,msg:'',tick:0}; sfx('roulette');
+}
+function applyCard(k){
+  var it=S.items,p=locoPos();
+  if(k==='begal'){
+    if(it.anti){it.anti=false;return 'Anti-Begal menggagalkan perampokan!'}
+    var lost=Math.floor(S.passengers*.5); S.passengers-=lost; S.containers--; return '-'+lost+' penumpang, -1 kontainer';
+  }
+  if(k==='fire'){ if(it.apar){it.apar=false;return 'APAR memadamkan api!'} S.fire=true;S.fireSteps=0; return 'Gerbong terbakar! -1 kontainer tiap 10 langkah'}
+  if(k==='mech'){ if(it.repair){it.repair=false;return 'Repairment mencegah kerusakan!'} S.containers--; return '-1 kontainer'}
+  if(k==='apar'){it.apar=true;return 'APAR siap dipakai'}
+  if(k==='anti'){it.anti=true;return 'Pengawal siap berjaga'}
+  if(k==='repair'){it.repair=true;return 'Alat perbaikan siap'}
+  if(k==='surge'){S.passengers+=10;return '+10 penumpang'}
+  if(k==='extra'){S.containers++;return '+1 kontainer'}
+  return '';
+}
+function updateRoulette(dt){
+  var r=S.rou; r.t+=dt;
+  if(!r.done){
+    r.tick-=dt;
+    if(r.tick<=0){var ks=Object.keys(CARDS); r.shown=ks[Math.floor(Math.random()*ks.length)]; r.tick=.09+r.t*.06; sfx('tick')}
+    if(r.t>=1.5){r.done=true;r.shown=r.card;r.msg=applyCard(r.card);S.uiDirty=true;sfx(CARDS[r.card].good?'good':'bad');
+      if(r.card==='fire'&&S.fire)sfx('siren')}
+  }else if(r.t>=2.7){
+    S.phase='running'; S.rou=null;
+    if(S.containers<0)loseGame('minus');
+  }
+}
 
-// Cell Types: 0=Wall, 1=Path, 2=Track, 3=Start, 4=Finish, 5=Station, 6=SavePoint, 7=ChallengeArea
-const W = 0, P = 1, T = 2, S = 3, F = 4, ST = 5, SP = 6, CA = 7;
+/* ---------- menang ---------- */
+function winGame(){
+  S.phase='won'; S.endT=1.1; S.slowing=false; S.fast=false;
+  var dl=deckLeft(), total=Math.max(0,S.containers*500)+S.passengers*100+dl*50, st=S.lvl.starT;
+  var stars=total>=st[2]?3:total>=st[1]?2:1;
+  S.final={cont:S.containers,pass:S.passengers,deck:dl,total:total,stars:stars,st:st};
+  var p=locoPos(); burst(p.x,p.y,'confetti'); sfx('win');
+}
 
-// Directions: N=0, E=1, S=2, W=3
-const _N = 0, _E = 1, _S = 2, _W = 3;
-const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
-const OPP = [_S, _W, _N, _E];
-const DIR_NAMES = ['UTARA (⬆️)', 'TIMUR (➡️)', 'SELATAN (⬇️)', 'BARAT (⬅️)'];
-const DIR_ICONS = ['⬆️', '➡️', '⬇️', '⬅️'];
+/* ---------- loop simulasi ---------- */
+function update(dt){
+  if(!S||S.paused)return;
+  dt*=G.tscale; S.t+=dt;
+  var ph=S.phase;
+  for(var k in S.flash){S.flash[k]-=dt;if(S.flash[k]<=0)delete S.flash[k]}
+  if(ph==='preview'){S.pv+=dt/2.4;if(S.pv>=1)beginCountdown();return}
+  if(ph==='countdown'){
+    var a=Math.ceil(S.cd); S.cd-=dt; var b=Math.ceil(S.cd);
+    if(b!==a&&b>0)sfx('beep');
+    if(S.cd<=0){S.phase='running';sfx('go');S.uiDirty=true}
+  }
+  if(S.phase==='countdown'||S.phase==='running'){
+    var eff=S.hold&&S.energy>0&&S.phase==='running';
+    if(eff&&!S.slowing)sfx('slowOn');
+    S.slowing=eff;
+    S.energy=eff?Math.max(0,S.energy-20*dt):Math.min(100,S.energy+(S.hold?0:12)*dt);
+    if(S.slowing){S.hb=(S.hb||0)-dt;if(S.hb<=0){S.hb=.75;sfx('heart')}}
+  }
+  if(S.phase==='running')moveLoco(dt);
+  else if(S.phase==='roulette')updateRoulette(dt);
+  else if(S.phase==='crash'){S.endT-=dt;if(S.endT<=0&&!S.ended){S.ended=true;endGame(false)}}
+  else if(S.phase==='won'){S.endT-=dt;if(S.endT<=0&&!S.ended){S.ended=true;endGame(true)}}
+}
+function beginCountdown(){S.phase='countdown';S.pv=1;S.cd=5;S.uiDirty=true}
+function skipPreview(){if(S&&S.phase==='preview')beginCountdown()}
 
-// Track Templates: Straight, Curves (Siku L), and Crossroad (+)
-const TT = [
-  { n: 'h', d: [_E, _W] },
-  { n: 'v', d: [_N, _S] },
-  { n: 'ne', d: [_N, _E] },
-  { n: 'nw', d: [_N, _W] },
-  { n: 'se', d: [_S, _E] },
-  { n: 'sw', d: [_S, _W] },
-  { n: 'cross', d: [_N, _E, _S, _W] },
-  { n: 'y', d: [_E, _W, _S] }
-];
+/* ===================== RailMaze: audio, partikel, render ===================== */
+var AU=window.RailMaze.audio;
+function seq(l){l.forEach(function(n){setTimeout(function(){try{AU.env(n[0],n[1],n[2],n[3],n[4])}catch(e){}},n[5]||0)})}
+function sfx(n){
+  try{
+    switch(n){
+      case 'tick':AU.tick();break;
+      case 'rotate':AU.env('triangle',900,700,.05,.1);break;
+      case 'place':GA.clink(.085);AU.noise(.05,.16,3200,2);break;
+      case 'undo':GA.clink(.045);AU.env('triangle',760,420,.12,.1);AU.noise(.05,.1,1400,2);break;
+      case 'switch':seq([['square',520,380,.06,.1,0],['square',380,560,.07,.1,60]]);break;
+      case 'deny':AU.env('square',210,110,.18,.1);break;
+      case 'beep':AU.env('sine',660,660,.14,.16);break;
+      case 'go':GA.whistle(.8,.2,1.12);AU.env('sine',990,990,.3,.1);break;
+      case 'chug':AU.noise(.035,.07,2300,3);AU.env('square',190,120,.035,.025);break;   /* sambungan rel */
+      case 'station':GA.whistle(1.3,.22,1);GA.hiss(1.1,.12);break;
+      case 'save':seq([['sine',660,660,.18,.12,0],['sine',880,880,.18,.12,90],['sine',1320,1320,.3,.12,180]]);break;
+      case 'siren':seq([['sawtooth',620,620,.2,.07,0],['sawtooth',820,820,.2,.07,220],['sawtooth',620,620,.2,.07,440],['sawtooth',820,820,.2,.07,660]]);break;
+      case 'roulette':AU.env('triangle',300,600,.3,.1);break;
+      case 'good':seq([['triangle',523,523,.2,.14,0],['triangle',659,659,.2,.14,100],['triangle',784,784,.35,.14,200]]);break;
+      case 'bad':seq([['sawtooth',300,300,.22,.1,0],['sawtooth',225,225,.4,.1,150]]);break;
+      case 'crash':GA.musicOff();AU.noise(.7,.5,220,.5);AU.env('sawtooth',190,38,.65,.22);GA.hiss(1.2,.14);break;
+      case 'loss':AU.env('square',300,90,.25,.1);AU.noise(.25,.2,500,1);break;
+      case 'win':GA.musicOff();GA.fanfare();break;
+      case 'heart':AU.env('sine',58,40,.14,.32);setTimeout(function(){AU.env('sine',52,38,.16,.26)},170);break;
+      case 'slowOn':AU.env('sine',320,110,.35,.14);break;
+    }
+  }catch(e){}
+}
 
-const STATES = {
-  MENU: 0,
-  PREPARE: 1, // Preparation phase: Player plans & clicks START
-  COUNT: 2,   // Countdown 3..2..1 before train moves
-  PLAY: 3,    // Train is moving
-  OVER: 4,    // Game Over
-  WIN: 5,     // Victory
-  PAUSE: 6,   // Paused
-  HOWTO: 7    // How to play
+var cv=null,g=null,dpr=1,CW=0,CH=0,P=[],TX=[],fogPat=null,fogOff=0;
+function shake(a){if(S)S.shake=Math.max(S.shake||0,a)}
+function popText(x,y,t,c){TX.push({x:x,y:y,t:t,c:c,l:2.4})}
+function burst(x,y,k){
+  var i,a,s;
+  function add(o){o.l=o.m;P.push(o)}
+  if(k==='spark')for(i=0;i<12;i++){a=Math.random()*6.28;s=1+Math.random()*2.2;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,m:.35+Math.random()*.3,r:.035,c:'255,190,90',add:1,g:3})}
+  else if(k==='dust')for(i=0;i<10;i++){a=Math.random()*6.28;s=.4+Math.random()*.9;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,m:.7,r:.1,c:'150,155,170',gr:.25,al:.5})}
+  else if(k==='boom'){
+    for(i=0;i<34;i++){a=Math.random()*6.28;s=.8+Math.random()*3;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,m:.6+Math.random()*.7,r:.08+Math.random()*.1,c:Math.random()<.6?'255,140,50':'230,70,50',add:1,gr:.2})}
+    for(i=0;i<14;i++){a=Math.random()*6.28;s=.4+Math.random()*1.2;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,m:1.4,r:.16,c:'70,72,82',gr:.5,al:.6})}
+  }
+  else if(k==='debris')for(i=0;i<9;i++){a=Math.random()*6.28;s=1+Math.random()*1.8;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-1,m:.9,r:.06,c:'170,90,50',g:4,sq:1})}
+  else if(k==='steam')for(i=0;i<14;i++){add({x:x+(Math.random()-.5)*.5,y:y+(Math.random()-.5)*.3,vx:(Math.random()-.5)*.5,vy:-.3-Math.random()*.5,m:1.4,r:.12,c:'225,230,240',gr:.35,al:.5})}
+  else if(k==='pulse')add({x:x,y:y,vx:0,vy:0,m:.9,r:.2,c:'88,214,141',ring:1,gr:2.4});
+  else if(k==='confetti')for(i=0;i<46;i++){a=-Math.PI/2+(Math.random()-.5)*2.6;s=2+Math.random()*3.4;add({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,m:1.7+Math.random(),r:.05,c:['246,215,138','74,168,255','88,214,141','229,112,93','167,139,250'][i%5],g:4,sq:1})}
+}
+function stepParticles(dt){
+  for(var i=P.length-1;i>=0;i--){
+    var q=P[i]; q.l-=dt; if(q.l<=0){P.splice(i,1);continue}
+    q.x+=q.vx*dt;q.y+=q.vy*dt; if(q.g)q.vy+=q.g*dt; if(q.gr)q.r+=q.gr*dt; if(!q.g){q.vx*=1-1.2*dt;q.vy*=1-1.2*dt}
+  }
+  for(i=TX.length-1;i>=0;i--){TX[i].l-=dt;TX[i].y-=.28*dt;if(TX[i].l<=0)TX.splice(i,1)}
+}
+var smokeT=0,fireT=0;
+function ambient(dt){
+  if(!S||S.phase==='crash'||S.phase==='won'&&0)return;
+  var p=locoPos(),L=S.loco;
+  smokeT-=dt; if(smokeT<=0){smokeT=S.phase==='running'&&!L.stop?.16:.34;
+    P.push({x:p.x+DX[L.dir]*.18,y:p.y+DY[L.dir]*.18-.1,vx:.12+(Math.random()-.5)*.1,vy:-.34,m:1.7,l:1.7,r:.07,c:'190,196,210',gr:.22,al:.32})}
+  if(S.fire){fireT-=dt;if(fireT<=0){fireT=.05;var k=Math.floor(Math.random()*Math.max(1,S.containers)),q=carPos(k+1);
+    P.push({x:q.x+(Math.random()-.5)*.4,y:q.y+(Math.random()-.5)*.4,vx:(Math.random()-.5)*.2,vy:-.7-Math.random()*.5,m:.55,l:.55,r:.09,c:Math.random()<.5?'255,150,40':'255,90,30',add:1,gr:-.12})}}
+}
+
+/* ---------- jalur kereta (polyline) ---------- */
+var TRK=[];
+function buildTrack(){
+  var L=S.loco,hp=locoPos(); TRK=[{x:hp.x,y:hp.y}];
+  for(var i=S.trail.length-1;i>=0;i--){var t=S.trail[i],x=t.x+.5,y=t.y+.5,l=TRK[TRK.length-1]; if(Math.abs(l.x-x)+Math.abs(l.y-y)>1e-4)TRK.push({x:x,y:y})}
+  var a=TRK[TRK.length-1],b=TRK.length>1?TRK[TRK.length-2]:null,dx,dy;
+  if(b){dx=a.x-b.x;dy=a.y-b.y;var m=Math.hypot(dx,dy)||1;dx/=m;dy/=m}else{dx=-DX[L.dir];dy=-DY[L.dir]}
+  TRK.push({x:a.x+dx*9,y:a.y+dy*9});
+}
+function trackAt(s){
+  if(s<0)s=0;
+  for(var i=0;i<TRK.length-1;i++){
+    var a=TRK[i],b=TRK[i+1],d=Math.hypot(b.x-a.x,b.y-a.y);
+    if(s<=d||i===TRK.length-2){var f=d?Math.min(1,s/d):0;return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f}}
+    s-=d;
+  }
+  return TRK[0];
+}
+function carPos(k){var s=k*.98,p=trackAt(s),f=trackAt(s-.18),b=trackAt(s+.18);p.a=Math.atan2(f.y-b.y,f.x-b.x);return p}
+
+/* ---------- gambar rel & kartu ---------- */
+function railPath(c,m,x,y){
+  var cx=x+.5,cy=y+.5,pt=[[x+.5,y],[x+1,y+.5],[x+.5,y+1],[x,y+.5]],ar=[];
+  for(var d=0;d<4;d++)if(m&B(d))ar.push(d);
+  c.beginPath();
+  if(ar.length===2){var a=ar[0],b=ar[1];c.moveTo(pt[a][0],pt[a][1]);if(b-a===2)c.lineTo(pt[b][0],pt[b][1]);else c.quadraticCurveTo(cx,cy,pt[b][0],pt[b][1])}
+  else for(var k=0;k<ar.length;k++){c.moveTo(pt[ar[k]][0],pt[ar[k]][1]);c.lineTo(cx,cy)}
+}
+function drawRail(c,m,x,y,al){
+  if(!m)return;
+  c.save();c.globalAlpha=al;c.lineCap='butt';c.lineJoin='round';
+  railPath(c,m,x,y);
+  c.strokeStyle='#6b5036';c.lineWidth=.52;c.setLineDash([.1,.15]);c.stroke();
+  c.setLineDash([]);c.strokeStyle='#b4bdd2';c.lineWidth=.34;c.stroke();
+  c.strokeStyle='#2c2219';c.lineWidth=.2;c.stroke();
+  if(popc(m)>2){c.fillStyle='#8a6a2e';c.beginPath();c.arc(x+.5,y+.5,.14,0,6.283);c.fill()}
+  c.restore();
+}
+function rr(c,x,y,w,h,r){if(c.roundRect){c.beginPath();c.roundRect(x,y,w,h,r)}else{c.beginPath();c.rect(x,y,w,h)}}
+function txt(c,s,x,y,size,col,al){
+  c.save();c.translate(x,y);c.scale(.01,.01);c.font='700 '+(size*100)+'px Cinzel,Georgia,serif';c.textAlign='center';c.textBaseline='middle';
+  if(al!=null)c.globalAlpha=al;c.fillStyle=col;c.fillText(s,0,0);c.restore();
+}
+var CCOL=['#a4472b','#2d7f86','#b8892c','#4a5f9a','#7b4a8c'];
+function drawCar(k){
+  var p=carPos(k);g.save();g.translate(p.x,p.y);g.rotate(p.a);
+  g.fillStyle='#161a24';rr(g,-.44,-.27,.88,.54,.05);g.fill();
+  g.fillStyle=CCOL[(k-1)%5];rr(g,-.36,-.21,.72,.42,.04);g.fill();
+  g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=.025;g.beginPath();for(var i=-.24;i<=.25;i+=.12){g.moveTo(i,-.2);g.lineTo(i,.2)}g.stroke();
+  g.fillStyle='rgba(255,255,255,.16)';g.fillRect(-.36,-.21,.72,.07);
+  g.fillStyle='#0c0f16';g.fillRect(.4,-.03,.12,.06);
+  if(S.fire){g.globalCompositeOperation='lighter';g.fillStyle='rgba(255,120,40,'+(.22+.12*Math.sin(S.t*14+k))+')';g.fillRect(-.4,-.25,.8,.5)}
+  g.restore();
+}
+function drawLoco(){
+  var p=carPos(0),L=S.loco;
+  var a=p.a; if(!L.moving&&S.trail.length<2)a=L.dir*Math.PI/2-Math.PI/2;
+  g.save();g.translate(p.x,p.y);g.rotate(a);
+  g.fillStyle='#0f121a';rr(g,-.46,-.27,.92,.54,.06);g.fill();
+  g.fillStyle='#2f3544';rr(g,-.44,-.24,.34,.48,.05);g.fill();
+  g.fillStyle='#454c60';g.fillRect(-.42,-.22,.3,.07);
+  g.fillStyle='#232834';rr(g,-.08,-.19,.52,.38,.14);g.fill();
+  g.strokeStyle='#c9953a';g.lineWidth=.03;g.beginPath();g.moveTo(.02,-.19);g.lineTo(.02,.19);g.moveTo(.24,-.18);g.lineTo(.24,.18);g.stroke();
+  g.fillStyle='#14171f';g.beginPath();g.arc(.3,0,.07,0,6.283);g.fill();g.strokeStyle='#c9953a';g.lineWidth=.025;g.stroke();
+  g.fillStyle='#d8a447';g.beginPath();g.arc(.1,0,.055,0,6.283);g.fill();
+  g.fillStyle='#ffe7a8';g.beginPath();g.arc(.43,0,.045,0,6.283);g.fill();
+  g.restore();
+  var f=Math.cos(a),h=Math.sin(a);
+  g.save();g.globalCompositeOperation='lighter';
+  var gr=g.createRadialGradient(p.x+f*1.3,p.y+h*1.3,.05,p.x+f*1.3,p.y+h*1.3,1.7);
+  gr.addColorStop(0,'rgba(255,214,140,.30)');gr.addColorStop(1,'rgba(255,170,70,0)');
+  g.fillStyle=gr;g.beginPath();g.arc(p.x+f*1.3,p.y+h*1.3,1.7,0,6.283);g.fill();g.restore();
+}
+var BCOL={station:'74,168,255',save:'88,214,141',challenge:'242,201,76',finish:'255,236,190'};
+function drawBeacon(b,x,y,ts,al){
+  var type=b.type; if(type==='challenge'&&((x+y)&1))var rgb='167,139,250'; else rgb=BCOL[type];
+  var cx=x+.5,cy=y+.5,pul=.75+.25*Math.sin(ts*2.4+b.ph);
+  var a=b.used?.28:1;
+  g.save();g.globalCompositeOperation='lighter';
+  var gr=g.createRadialGradient(cx,cy,.05,cx,cy,1.7);gr.addColorStop(0,'rgba('+rgb+','+(.55*pul*a)+')');gr.addColorStop(1,'rgba('+rgb+',0)');
+  g.fillStyle=gr;g.beginPath();g.arc(cx,cy,1.7,0,6.283);g.fill();g.restore();
+  g.save();g.globalAlpha=Math.max(a,.45);
+  g.fillStyle='rgba(8,11,20,.9)';g.beginPath();g.arc(cx,cy,.27,0,6.283);g.fill();
+  g.strokeStyle='rgb('+rgb+')';g.lineWidth=.05;g.stroke();g.fillStyle='rgb('+rgb+')';
+  if(type==='station'){g.beginPath();g.moveTo(cx-.12,cy+.09);g.lineTo(cx-.12,cy-.02);g.lineTo(cx,cy-.13);g.lineTo(cx+.12,cy-.02);g.lineTo(cx+.12,cy+.09);g.closePath();g.fill()}
+  else if(type==='save'){g.fillRect(cx-.04,cy-.13,.08,.26);g.fillRect(cx-.13,cy-.04,.26,.08)}
+  else txt(g,'?',cx,cy+.01,.3,'rgb('+rgb+')');
+  g.restore();
+}
+function drawFinish(x,y,ts){
+  var open=S.stationsVisited>=S.cfg.required,cx=x+.5,cy=y+.5;
+  g.save();g.globalCompositeOperation='lighter';
+  var gr=g.createRadialGradient(cx,cy,.1,cx,cy,2.3),pul=.8+.2*Math.sin(ts*2);
+  gr.addColorStop(0,open?'rgba(255,236,190,'+(.6*pul)+')':'rgba(229,112,93,'+(.45*pul)+')');gr.addColorStop(1,'rgba(255,200,120,0)');
+  g.fillStyle=gr;g.beginPath();g.arc(cx,cy,2.3,0,6.283);g.fill();g.restore();
+  g.fillStyle='#1a1f30';g.fillRect(x+.04,y+.04,.92,.92);
+  for(var j=0;j<6;j++)for(var i=0;i<6;i++){g.fillStyle=((i+j)&1)?'#f1ead8':'#141824';g.fillRect(x+.1+i*.13,y+.1+j*.13,.13,.13)}
+  g.strokeStyle='#d8a447';g.lineWidth=.06;g.strokeRect(x+.07,y+.07,.86,.86);
+  if(!open){g.strokeStyle='rgba(229,112,93,.95)';g.lineWidth=.07;g.beginPath();for(var k=.25;k<1;k+=.25){g.moveTo(x+k,y+.08);g.lineTo(x+k,y+.92)}g.stroke()}
+}
+
+function resize(){
+  if(!cv)return; var r=cv.getBoundingClientRect();dpr=Math.min(window.devicePixelRatio||1,2);
+  CW=Math.max(1,r.width);CH=Math.max(1,r.height);cv.width=Math.round(CW*dpr);cv.height=Math.round(CH*dpr);
+}
+function zoomOf(){return Math.max(38,Math.min(84,Math.min(CW,CH)/8.5))}
+function hash(x,y){var h=(x*374761393+y*668265263)^(x*y*1274126177);h=(h^(h>>>13))*1274126177;return ((h^(h>>>16))>>>0)%1000/1000}
+function makeFog(){
+  var c=document.createElement('canvas');c.width=c.height=256;var q=c.getContext('2d');
+  for(var i=0;i<26;i++){var x=Math.random()*256,y=Math.random()*256,r=34+Math.random()*50;
+    for(var ox=-256;ox<=256;ox+=256)for(var oy=-256;oy<=256;oy+=256){var gr=q.createRadialGradient(x+ox,y+oy,0,x+ox,y+oy,r);gr.addColorStop(0,'rgba(190,200,225,.10)');gr.addColorStop(1,'rgba(190,200,225,0)');q.fillStyle=gr;q.fillRect(0,0,256,256)}}
+  return g.createPattern(c,'repeat');
+}
+
+function render(dt){
+  if(!S||!g)return;
+  var z=zoomOf(),n=S.n,L=S.loco,hp=locoPos(),vx=Math.floor(hp.x),vy=Math.floor(hp.y);
+  /* kamera */
+  var fx=S.lvl.fin%n+.5,fy=((S.lvl.fin/n)|0)+.5,tx,ty;
+  if(S.phase==='preview'){var e=S.pv*S.pv*(3-2*S.pv);tx=fx+(hp.x-fx)*e;ty=fy+(hp.y-fy)*e;S.cam.x=tx;S.cam.y=ty}
+  else{tx=hp.x;ty=hp.y;var k=Math.min(1,dt*5);S.cam.x+=(tx-S.cam.x)*k;S.cam.y+=(ty-S.cam.y)*k}
+  var hw=CW/2/z,hh=CH/2/z,cx=S.cam.x,cy=S.cam.y;
+  cx=hw*2>=n+2?n/2:Math.max(hw-1,Math.min(n-hw+1,cx)); cy=hh*2>=n+2?n/2:Math.max(hh-1,Math.min(n-hh+1,cy));
+  S.view={x:cx,y:cy,z:z};
+  var sh=S.shake||0; if(sh>0){S.shake=Math.max(0,sh-dt*1.2)}
+  var ox=(Math.random()-.5)*sh*14,oy=(Math.random()-.5)*sh*14;
+  if(S.phase!=='preview'&&!S.paused){for(var a=-1;a<=1;a++)for(var b=-1;b<=1;b++){var qx=vx+a,qy=vy+b;if(qx>=0&&qy>=0&&qx<n&&qy<n)S.explored[qy*n+qx]=1}}
+  g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle='#070a12';g.fillRect(0,0,CW,CH);
+  g.save();g.translate(CW/2-cx*z+ox,CH/2-cy*z+oy);g.scale(z,z);
+  var x0=Math.max(0,Math.floor(cx-hw)-1),x1=Math.min(n-1,Math.ceil(cx+hw)+1),y0=Math.max(0,Math.floor(cy-hh)-1),y1=Math.min(n-1,Math.ceil(cy+hh)+1);
+  var thin=S.cfg.fog==='thin',ts=S.t;
+  /* dasar & kabut */
+  for(var y=y0;y<=y1;y++)for(var x=x0;x<=x1;x++){
+    var i=y*n+x,vis=Math.abs(x-vx)<=1&&Math.abs(y-vy)<=1,ex=S.explored[i]||S.known[i]||S.phase==='preview'&&0;
+    if(!vis&&!ex&&!thin){g.fillStyle='#0a0e19';g.fillRect(x,y,1.02,1.02);continue}
+    if(S.wall[i]){
+      g.fillStyle='#262c42';g.fillRect(x,y,1.02,1.02);g.fillStyle='#3b4363';g.fillRect(x,y,1.02,.1);g.fillStyle='#181c2d';g.fillRect(x,y+.9,1.02,.12);
+      g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=.03;g.beginPath();g.moveTo(x,y+.5);g.lineTo(x+1,y+.5);var o=((x+y)&1)?.25:.75;g.moveTo(x+o,y+.1);g.lineTo(x+o,y+.5);g.moveTo(x+1-o,y+.5);g.lineTo(x+1-o,y+.9);g.stroke();
+    }else{var s=Math.floor(hash(x,y)*7);g.fillStyle='rgb('+(24+s)+','+(30+s)+','+(45+s)+')';g.fillRect(x,y,1.02,1.02);g.strokeStyle='rgba(255,255,255,.035)';g.lineWidth=.02;g.strokeRect(x,y,1,1)}
+    if(!vis){g.fillStyle='rgba(6,8,16,'+(ex?(thin?.35:.58):.55)+')';g.fillRect(x,y,1.02,1.02)}
+    var fl=S.flash[i];if(fl){g.fillStyle=S.wall[i]?'rgba(229,112,93,'+fl+')':'rgba(246,215,138,'+fl*.6+')';g.fillRect(x,y,1,1)}
+  }
+  /* rel, beacon */
+  for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){
+    i=y*n+x;var m=S.rail[i];
+    if(m){vis=Math.abs(x-vx)<=1&&Math.abs(y-vy)<=1;drawRail(g,m,x,y,vis?1:.85);
+      if(popc(m)===3)drawSwitch(m,x,y,i);
+      if(S.erase&&S.mine[i]&&!S.visited[i]){g.fillStyle='rgba(229,112,93,'+(.16+.08*Math.sin(S.t*6)).toFixed(3)+')';g.fillRect(x,y,1,1)}}
+  }
+  /* ghost */
+  if(S.erase&&S.hover&&canAct()){
+    var ex=S.hover.x,ey=S.hover.y;
+    if(ex>=0&&ey>=0&&ex<n&&ey<n){var ei=ey*n+ex,ok=S.mine[ei]&&!S.visited[ei];
+      g.strokeStyle=ok?'rgba(229,112,93,.95)':'rgba(180,185,200,.35)';g.lineWidth=.06;g.strokeRect(ex+.04,ey+.04,.92,.92);
+      if(ok){g.beginPath();g.moveTo(ex+.3,ey+.3);g.lineTo(ex+.7,ey+.7);g.moveTo(ex+.7,ey+.3);g.lineTo(ex+.3,ey+.7);g.stroke()}}
+  }else if(S.hover&&canAct()&&S.slots[S.sel]){var hx=S.hover.x,hy=S.hover.y;
+    if(hx>=0&&hy>=0&&hx<n&&hy<n){var hi=hy*n+hx;if(!S.rail[hi]&&!S.beac[hi]&&hi!==S.lvl.fin){drawRail(g,S.slots[S.sel].m,hx,hy,.5);g.strokeStyle='rgba(246,215,138,.6)';g.lineWidth=.04;g.strokeRect(hx+.03,hy+.03,.94,.94)}}}
+  /* kereta */
+  buildTrack();
+  for(var c=Math.max(0,S.containers);c>=1;c--)drawCar(c);
+  drawLoco();
+  /* partikel */
+  for(var q=0;q<P.length;q++){
+    var pt=P[q],f=Math.max(0,pt.l/pt.m),al=(pt.al!=null?pt.al:1)*f;
+    g.save();if(pt.add)g.globalCompositeOperation='lighter';
+    if(pt.ring){g.strokeStyle='rgba('+pt.c+','+al+')';g.lineWidth=.06;g.beginPath();g.arc(pt.x,pt.y,pt.r,0,6.283);g.stroke()}
+    else{g.fillStyle='rgba('+pt.c+','+al+')';if(pt.sq)g.fillRect(pt.x-pt.r,pt.y-pt.r,pt.r*2,pt.r*2);else{g.beginPath();g.arc(pt.x,pt.y,Math.max(.01,pt.r),0,6.283);g.fill()}}
+    g.restore();
+  }
+  for(q=0;q<TX.length;q++){var t=TX[q];txt(g,t.t,t.x,t.y,.2,t.c,Math.min(1,t.l*1.2))}
+  g.restore();
+  /* cahaya & kabut layar */
+  var sxp=CW/2+(hp.x-cx)*z+ox,syp=CH/2+(hp.y-cy)*z+oy;
+  if(S.phase==='preview'){sxp=CW/2;syp=CH/2}
+  var R=Math.max(CW,CH)*.75,vg=g.createRadialGradient(sxp,syp,z*1.2,sxp,syp,R);
+  vg.addColorStop(0,'rgba(4,6,12,0)');vg.addColorStop(1,'rgba(4,6,12,'+(thin?.5:.7)+')');g.fillStyle=vg;g.fillRect(0,0,CW,CH);
+  if(S.phase!=='preview'){g.save();g.globalCompositeOperation='lighter';var lg=g.createRadialGradient(sxp,syp,0,sxp,syp,z*2.6);lg.addColorStop(0,'rgba(255,176,80,.2)');lg.addColorStop(1,'rgba(255,176,80,0)');g.fillStyle=lg;g.fillRect(sxp-z*3,syp-z*3,z*6,z*6);g.restore()}
+  if(!fogPat)fogPat=makeFog();
+  if(fogPat){fogOff+=dt*9;g.save();g.globalAlpha=thin?.5:.9;g.translate(fogOff,fogOff*.35);g.fillStyle=fogPat;g.fillRect(-fogOff,-fogOff*.35,CW,CH);g.restore()}
+  /* beacon & garis finis digambar setelah kabut agar tetap terlihat menembus kabut */
+  g.save();g.translate(CW/2-cx*z+ox,CH/2-cy*z+oy);g.scale(z,z);
+  for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){i=y*n+x;if(S.beac[i])drawBeacon(S.beac[i],x,y,ts,1);else if(i===S.lvl.fin)drawFinish(x,y,ts)}
+  g.restore();
+  if(S.phase==='won'||S.phase==='crash'){g.fillStyle='rgba(4,6,12,'+Math.min(.45,(1.2-Math.max(0,S.endT))*.4)+')';g.fillRect(0,0,CW,CH)}
+}
+function drawSwitch(m,x,y,i){
+  var L=S.loco,head,approach=false;
+  if(L.moving&&L.ty*S.n+L.tx===i){head=L.dir;approach=true}
+  else{var h=-1;for(var d=0;d<4;d++)if((m&B(d))&&(m&B(opp(d)))){h=opp(d);break}head=h<0?0:h}
+  var ex=exitDir(m,head,S.sw[i]);if(ex<0)return;
+  var px=x+.5+DX[ex]*.3,py=y+.5+DY[ex]*.3;
+  g.save();g.fillStyle=approach?'#f6d78a':'#d8a447';g.shadowColor='#f6d78a';g.shadowBlur=.25;
+  g.beginPath();g.arc(px,py,.09,0,6.283);g.fill();g.restore();
+}
+
+/* ===================== RailMaze: input, HUD, layar hasil, loop ===================== */
+var gameEl,H={},lastHud={},ended=false,curLevel=1,raf=0,lastT=0,goT=0;
+function $g(id){return document.getElementById(id)}
+function ldj(k,d){try{var v=JSON.parse(localStorage.getItem(k));return v&&typeof v==='object'?v:d}catch(e){return d}}
+function svj(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+function fmt(v){return (v|0).toLocaleString('id-ID')}
+
+var REASONS={
+  wall:['Kereta menabrak dinding labirin.','Dinding tersembunyi di balik kabut. Setelah menabrak, dinding itu tampil di peta.'],
+  norail:['Kereta melaju ke petak tanpa rel.','Pasang rel di depan lokomotif sebelum kereta tiba. Tahan Spasi untuk memperlambat.'],
+  derail:['Rel tidak tersambung dengan arah kereta.','Putar rel sebelum dipasang agar ujungnya bertemu dengan rel sebelumnya.'],
+  self:['Lokomotif menabrak rangkaian kontainernya sendiri.','Hindari jalur yang berputar kembali memotong rangkaian gerbong.'],
+  minus:['Jumlah kontainer di bawah 0.','Hindari Challenge Area bila kontainer tinggal sedikit, dan singgahi stasiun untuk menambah kontainer.'],
+  gate:['Garis finis masih tertutup.','Singgahi stasiun yang dibutuhkan lebih dulu. Hitungannya ada di bawah judul level.']
+};
+var TIPS={
+  1:{countdown:'Klik petak kosong di depan lokomotif untuk memasang rel. Klik kanan atau tombol R memutar rel.',running:'Pasang rel sebelum kereta tiba. Tahan Spasi atau tombol Slow untuk memperlambat kereta.'},
+  2:{countdown:'Singgahi stasiun biru untuk menambah penumpang dan 1 kontainer.',running:'Salah pasang rel? Tekan X atau tombol hapus, lalu klik rel yang baru dipasang untuk membatalkannya.'},
+  3:{countdown:'Tanda tanya mengundi Random Card. Lampu hijau membersihkan semua status.',running:'Kabut hanya membuka area 3×3 di sekitar lokomotif. Ikuti cahaya beacon.'},
+  6:{countdown:'Kartu Kebakaran dan Kena Begal mulai muncul. Save Point menghapus api.',running:''},
+  9:{countdown:'Garis finis baru terbuka setelah singgah di beberapa stasiun.',running:''}
 };
 
-// ── Game State Variables ──
-let gs = STATES.MENU, prevGs = STATES.MENU;
-let grid = [], tg = [], fog = [], revealed = new Set();
-let savedMap = null;
-let train = {}, deck = [], selectedDeckIdx = 0, selRot = 0;
-let countdown = PREP_DELAY, lastT = 0, gTime = 0;
-let energy = E_MAX, slowing = false, fastForward = false;
-let score = 0, placed = 0;
-let visitedCells = new Set();
-const HIGH_SCORE_KEY = 'railmaze.highScore';
-let highScore = loadHighScore();
-let shields = { apar: false, begal: false, repair: false };
-let fireOn = false, fireCnt = 0;
-let particles = [], buttons = [];
-let mouseX = 0, mouseY = 0, hoverCell = null;
-let overReason = '', smokeT = 0;
-let swapCooldown = 0;
-let stationStopTimer = 0;
-let statusMessage = '', statusMessageTimer = 0;
+/* ---------- gambar kepingan rel (SVG) ---------- */
+function pieceSVG(m){
+  var pt=[[50,0],[100,50],[50,100],[0,50]],ar=[],d='';
+  for(var i=0;i<4;i++)if(m&B(i))ar.push(i);
+  if(ar.length===2){var a=ar[0],b=ar[1];d='M'+pt[a][0]+' '+pt[a][1]+(b-a===2?'L'+pt[b][0]+' '+pt[b][1]:'Q50 50 '+pt[b][0]+' '+pt[b][1])}
+  else ar.forEach(function(k){d+='M'+pt[k][0]+' '+pt[k][1]+'L50 50'});
+  return '<svg viewBox="-4 -4 108 108" aria-hidden="true"><rect x="0" y="0" width="100" height="100" rx="6" fill="#171d31"/><path d="'+d+'" fill="none" stroke="#6b5036" stroke-width="30" stroke-dasharray="8 11"/><path d="'+d+'" fill="none" stroke="#b4bdd2" stroke-width="19"/><path d="'+d+'" fill="none" stroke="#2c2219" stroke-width="10"/>'+(ar.length>2?'<circle cx="50" cy="50" r="7" fill="#d8a447"/>':'')+'</svg>';
+}
+var ICON_FIRE='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.2 2-4.2.2 1.2.8 2 1.6 2.4C10.2 7 10.6 4.4 12 2z"/></svg>';
+var ICON_SHIELD='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z"/></svg>';
 
-// ── Slow-Motion Bullet Time & Card Choice State ──
-let slowMoActive = false;
-let cardPicking = false;
-let mysteryCards = [];
-let chosenCardIdx = -1;
-let chosenCardResult = null;
-let chosenCardBlocked = null;
-
-// ── Station Stop & Manual Direction Routing State ──
-let stationChoosing = false;
-
-function loadHighScore() {
-  try {
-    const stored = Number(localStorage.getItem(HIGH_SCORE_KEY));
-    return Number.isFinite(stored) && stored > 0 ? stored : 0;
-  } catch (error) {
-    return 0;
+/* ---------- HUD ---------- */
+function setT(el,k,v){if(lastHud[k]!==v){lastHud[k]=v;el.textContent=v}}
+function buildSlots(){
+  var h='';
+  for(var i=0;i<3;i++){
+    var s=S.slots[i];
+    if(s)h+='<button class="slot" data-i="'+i+'" aria-pressed="'+(S.sel===i)+'" aria-label="Rel '+PNAME[s.t]+', tombol '+(i+1)+'"><span class="k">'+(i+1)+'</span>'+pieceSVG(s.m)+'</button>';
+    else h+='<div class="slot empty" aria-hidden="true"></div>';
   }
+  H.slots.innerHTML=h;
 }
-
-function recordHighScore(value) {
-  if (!Number.isFinite(value) || value <= highScore) return;
-  highScore = value;
-  try {
-    localStorage.setItem(HIGH_SCORE_KEY, String(highScore));
-  } catch (error) {
-    // Keep the best score for this session when storage is unavailable.
-  }
-}
-
-function returnToMenu() {
-  if (Number.isFinite(train.containers) && Number.isFinite(train.passengers)) calcScore();
-  recordHighScore(score);
-  score = 0;
-  slowing = false;
-  fastForward = false;
-  stationChoosing = false;
-  cardPicking = false;
-  slowMoActive = false;
-  train.stopped = false;
-  gs = STATES.MENU;
-}
-
-// ── 8 Random Cards ──
-const CARDS = [
-  { name: 'Kena Begal', type: 'bad', emoji: '🏴‍☠️', asset: 'cardRobbery', desc: '-50% penumpang & -1 kontainer',
-    fn() {
-      if (shields.begal) { shields.begal = false; return 'Pengawal Anti-Begal melindungi muatan!'; }
-      train.passengers = Math.floor(train.passengers / 2);
-      train.containers -= 1;
-      return null;
+function updateHUD(force){
+  if(!S)return;
+  var phase=S.phase;
+  setT(H.cont,'c',S.containers); H.cont.classList.toggle('low',S.containers<=0);
+  setT(H.pass,'p',S.passengers);
+  setT(H.score,'s',fmt(liveScore()));
+  setT(H.left,'l',deckLeft());
+  var cfg=S.cfg;
+  setT(H.lvl,'lv','Level '+S.L+' · '+cfg.grid+'×'+cfg.grid);
+  var req=cfg.required?('Stasiun '+Math.min(S.stationsVisited,cfg.required)+'/'+cfg.required+(S.stationsVisited>=cfg.required?' · Gerbang terbuka':' · Gerbang tertutup')):'Stasiun '+S.stationsVisited;
+  setT(H.req,'rq',req);
+  /* status tengah atas */
+  var key=(phase==='preview'?'pv':phase==='countdown'?'cd'+Math.ceil(S.cd):'st'+(S.fire?'F':'')+(S.items.apar?'A':'')+(S.items.anti?'N':'')+(S.items.repair?'R':''))+(S.erase?'E':'');
+  if(lastHud.stKey!==key){
+    lastHud.stKey=key; var h='';
+    if(phase==='preview')h='<span class="big">Pratinjau jalur · ketuk untuk mulai</span>';
+    else if(phase==='countdown')h='<span class="big">Berangkat dalam '+Math.ceil(S.cd)+' detik</span>';
+    else{
+      if(S.fire)h+='<span class="chip fire" title="Kebakaran: -1 kontainer tiap 10 langkah">'+ICON_FIRE+'<span>'+'Api'+'</span></span>';
+      if(S.items.apar)h+='<span class="chip shield" title="APAR Portable">'+ICON_SHIELD+'<span>APAR</span></span>';
+      if(S.items.anti)h+='<span class="chip shield" title="Anti-Begal">'+ICON_SHIELD+'<span>Anti-Begal</span></span>';
+      if(S.items.repair)h+='<span class="chip shield" title="Repairment Portable">'+ICON_SHIELD+'<span>Repair</span></span>';
     }
-  },
-  { name: 'Kebakaran Gerbong', type: 'bad', emoji: '🔥', asset: 'cardFire', desc: 'Api menyala! -1 kontainer tiap 10 langkah',
-    fn() {
-      if (shields.apar) { shields.apar = false; return 'APAR Portable otomatis memadamkan api!'; }
-      fireOn = true; fireCnt = 0;
-      return null;
-    }
-  },
-  { name: 'Kerusakan Mekanis', type: 'bad', emoji: '⚙️', asset: 'cardMechanical', desc: 'Roda anjlok! Langsung kehilangan 1 kontainer',
-    fn() {
-      if (shields.repair) { shields.repair = false; return 'Repairment Portable memperbaiki kerusakan!'; }
-      train.containers -= 1;
-      return null;
-    }
-  },
-  { name: 'APAR Portable', type: 'good', emoji: '🧯', asset: 'cardExtinguisher', desc: 'Item pelindung: Tangkal kebakaran gerbong (1x)',
-    fn() { shields.apar = true; return null; }
-  },
-  { name: 'Anti-Begal', type: 'good', emoji: '🛡️', asset: 'cardGuard', desc: 'Item pengawal: Cegah serangan komplotan begal (1x)',
-    fn() { shields.begal = true; return null; }
-  },
-  { name: 'Repairment Portable', type: 'good', emoji: '🔧', asset: 'cardRepair', desc: 'Item teknisi: Tangkal 1x kerusakan mekanis',
-    fn() { shields.repair = true; return null; }
-  },
-  { name: 'Lonjakan Penumpang', type: 'good', emoji: '👥', asset: 'cardPassengers', desc: '+10 Penumpang menaiki kereta secara mendadak',
-    fn() { train.passengers += 10; return null; }
-  },
-  { name: 'Ekstra Kontainer', type: 'good', emoji: '📦', asset: 'cardContainer', desc: '+1 kontainer',
-    fn() { train.containers += 1; return null; }
+    if(S.erase&&phase!=='preview')h+='<span class="chip erase">Mode hapus · klik rel yang dipasang</span>';
+    H.status.innerHTML=h;
   }
-];
-
-// ── Authentic Labyrinth Generator with Internal Maze Walls ──
-function generateRandomMap() {
-  const g = [];
-  for (let y = 0; y < ROWS; y++) {
-    g[y] = [];
-    for (let x = 0; x < COLS; x++) {
-      g[y][x] = W;
-    }
+  if(lastHud.er!==!!S.erase){
+    lastHud.er=!!S.erase; H.erase.classList.toggle('on',lastHud.er); H.erase.setAttribute('aria-pressed',String(lastHud.er));
+    cv.style.cursor=lastHud.er?'not-allowed':'crosshair';
   }
-
-  // Randomized Depth-First Search on odd grid nodes to create real labyrinth walls
-  const visitedNodes = new Set();
-  const stack = [{ x: 1, y: 1 }];
-  visitedNodes.add('1,1');
-  g[1][1] = P;
-
-  while (stack.length > 0) {
-    const cur = stack[stack.length - 1];
-    const neighbors = [];
-    const dirs = [
-      { dx: 2, dy: 0 }, { dx: -2, dy: 0 },
-      { dx: 0, dy: 2 }, { dx: 0, dy: -2 }
-    ];
-
-    for (const d of dirs) {
-      const nx = cur.x + d.dx, ny = cur.y + d.dy;
-      if (nx >= 1 && nx <= 9 && ny >= 1 && ny <= 9 && !visitedNodes.has(`${nx},${ny}`)) {
-        neighbors.push({ nx, ny, mx: cur.x + d.dx / 2, my: cur.y + d.dy / 2 });
-      }
-    }
-
-    if (neighbors.length > 0) {
-      const chosen = neighbors[Math.floor(Math.random() * neighbors.length)];
-      g[chosen.my][chosen.mx] = P;
-      g[chosen.ny][chosen.nx] = P;
-      visitedNodes.add(`${chosen.nx},${chosen.ny}`);
-      stack.push({ x: chosen.nx, y: chosen.ny });
-    } else {
-      stack.pop();
-    }
+  if(lastHud.fa!==!!S.fast){
+    lastHud.fa=!!S.fast; H.fast.classList.toggle('on',lastHud.fa); H.fast.setAttribute('aria-pressed',String(lastHud.fa));
+    H.fast.textContent=lastHud.fa?'2×':'1×';
   }
-
-  // Connect Finish corridor at (10, 10)
-  g[9][9] = P;
-  g[9][10] = P;
-  g[10][9] = P;
-  g[10][10] = P;
-
-  // Add 10-12 strategic loop pathways between walls (braided maze)
-  for (let i = 0; i < 12; i++) {
-    const rx = Math.floor(Math.random() * 8) + 2;
-    const ry = Math.floor(Math.random() * 8) + 2;
-    if (g[ry][rx] === W) {
-      const hPaths = (g[ry][rx - 1] === P && g[ry][rx + 1] === P);
-      const vPaths = (g[ry - 1][rx] === P && g[ry + 1][rx] === P);
-      if (hPaths || vPaths) {
-        g[ry][rx] = P;
-      }
-    }
+  /* hitung mundur besar */
+  var cdKey=phase==='countdown'?String(Math.ceil(S.cd)):'';
+  if(lastHud.cdKey!==cdKey){
+    var prev=lastHud.cdKey; lastHud.cdKey=cdKey;
+    if(cdKey){H.cd.hidden=false;H.cd.className='cdbig';H.cd.textContent=cdKey;void H.cd.offsetWidth;H.cd.style.animation='none';void H.cd.offsetWidth;H.cd.style.animation=''}
+    else if(prev&&phase==='running'){H.cd.hidden=false;H.cd.className='cdbig go';H.cd.textContent='Jalan!';goT=700;H.cd.style.animation='none';void H.cd.offsetWidth;H.cd.style.animation=''}
+    else H.cd.hidden=true;
   }
-
-  // Ensure start runway corridor (1,1) -> (2,1) -> (3,1)
-  g[1][1] = P;
-  g[1][2] = P;
-  g[1][3] = P;
-
-  g[1][1] = S;
-  g[10][10] = F;
-
-  // Designate Special Beacon Nodes: 1-2 Stations, 1 Save Point, 1-2 Challenge Areas
-  const pool = [];
-  for (let y = 1; y < ROWS - 1; y++) {
-    for (let x = 1; x < COLS - 1; x++) {
-      if (g[y][x] === P && !(x <= 3 && y === 1) && !(x >= 9 && y >= 9)) {
-        pool.push({ x, y });
-      }
-    }
+  if(goT>0){goT-=16;if(goT<=0&&!cdKey)H.cd.hidden=true}
+  /* slowing */
+  var en=Math.round(S.energy);
+  H.ring.style.setProperty('--off',(213.6*(1-S.energy/100)).toFixed(1));
+  setT(H.en,'en',en+'%');
+  H.slow.classList.toggle('on',!!S.slowing); H.slow.classList.toggle('empty',S.energy<=0.5);
+  /* deck */
+  if(force||S.uiDirty){buildSlots();S.uiDirty=false}
+  /* kartu acak */
+  var r=phase==='roulette'?S.rou:null;
+  if(!r){if(!H.rou.hidden)H.rou.hidden=true}
+  else{
+    H.rou.hidden=false; var c=CARDS[r.shown||r.card];
+    setT(H.rname,'rn',c.name); setT(H.rdesc,'rd',r.done?c.desc:''); setT(H.rmsg,'rm',r.done?r.msg:'');
+    var cls='rou-card '+(r.done?(c.good?'good':'bad'):'spin'); if(H.rcard.className!==cls)H.rcard.className=cls;
   }
-  pool.sort(() => Math.random() - 0.5);
-
-  if (pool.length) { const n = pool.pop(); g[n.y][n.x] = ST; }
-  if (pool.length) { const n = pool.pop(); g[n.y][n.x] = ST; }
-  if (pool.length) { const n = pool.pop(); g[n.y][n.x] = SP; }
-  if (pool.length) { const n = pool.pop(); g[n.y][n.x] = CA; }
-  if (pool.length) { const n = pool.pop(); g[n.y][n.x] = CA; }
-
-  return g;
+  /* tips */
+  var tp=TIPS[S.L],txt='';
+  if(tp&&!S.paused){ if(phase==='countdown')txt=tp.countdown; else if(phase==='running'&&S.steps<6)txt=tp.running }
+  setT(H.tip,'tp',txt); H.tip.hidden=!txt;
 }
 
-function getScoreProgress() {
-  return Math.max(0, Math.min(1, score / MAP_SCORE_CAP));
-}
-
-function applyScoreMapProgression() {
-  if (!grid.length) return;
-  const progress = getScoreProgress();
-
-  for (const [type, baseCount, maxCount] of [[ST, 2, 5], [CA, 2, 5]]) {
-    const currentCount = grid.reduce((total, row) => total + row.filter(cell => cell === type).length, 0);
-    const targetCount = Math.round(baseCount + (maxCount - baseCount) * progress);
-    let remaining = targetCount - currentCount;
-    if (remaining <= 0) continue;
-
-    const candidates = [];
-    for (let y = 1; y < ROWS - 1; y++) {
-      for (let x = 1; x < COLS - 1; x++) {
-        if (grid[y][x] !== P || tg[y]?.[x] || visitedCells.has(`${x},${y}`)) continue;
-        candidates.push({ x, y });
-      }
-    }
-    candidates.sort((a, b) => {
-      const distanceA = Math.abs(a.x - train.x) + Math.abs(a.y - train.y);
-      const distanceB = Math.abs(b.x - train.x) + Math.abs(b.y - train.y);
-      return distanceB - distanceA;
-    });
-
-    while (remaining > 0 && candidates.length) {
-      const { x, y } = candidates.shift();
-      grid[y][x] = type;
-      remaining--;
-    }
-  }
-}
-
-function drawRandomChallengeCard() {
-  const badCards = CARDS.filter(card => card.type === 'bad');
-  const goodCards = CARDS.filter(card => card.type === 'good');
-  const badChance = BASE_BAD_CARD_CHANCE + (MAX_BAD_CARD_CHANCE - BASE_BAD_CARD_CHANCE) * getScoreProgress();
-  const pool = Math.random() < badChance ? badCards : goodCards;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-// ── Coordinate Helpers ──
-function resize() {
-  const mh = window.innerHeight - 32, mw = window.innerWidth - 32;
-  const th = ROWS * BASE_CELL + HUD_T + HUD_B, tw = COLS * BASE_CELL + 160;
-  const sc = Math.min(1, mh / th, mw / tw);
-  CELL = Math.floor(BASE_CELL * sc);
-  CW = Math.max(COLS * CELL + 160, 680);
-  CH = Math.max(ROWS * CELL + HUD_T + HUD_B, 610);
-  canvas.width = CW;
-  canvas.height = CH;
-}
-
-function ox() { return (CW - COLS * CELL) / 2; }
-function oy() { return HUD_T + Math.max(0, (CH - HUD_T - HUD_B - ROWS * CELL) / 2); }
-function g2sx(gx) { return ox() + gx * CELL; }
-function g2sy(gy) { return oy() + gy * CELL; }
-function s2g(sx, sy) { return { gx: Math.floor((sx - ox()) / CELL), gy: Math.floor((sy - oy()) / CELL) }; }
-
-// ── Smart / Adaptive Track Generator ──
-// Analyzes the maze corridor ahead of the train and deck balance to ensure the player NEVER gets stuck!
-function getAdaptiveTrack() {
-  let needCurve = false;
-  let needStraight = false;
-
-  if (train && train.x !== undefined) {
-    const nextX = train.x + DX[train.exitEdge];
-    const nextY = train.y + DY[train.exitEdge];
-    const entry = OPP[train.exitEdge];
-
-    if (nextX >= 0 && nextX < COLS && nextY >= 0 && nextY < ROWS && grid[nextY] && grid[nextY][nextX] !== W) {
-      const valid = getValidExits(nextX, nextY, entry);
-      const straight = OPP[entry];
-      const canStraight = valid.includes(straight);
-      const canTurn = valid.some(d => d !== straight);
-
-      if (!canStraight && canTurn) {
-        needCurve = true; // MUST turn! Straight is blocked by wall
-      } else if (canStraight && !canTurn) {
-        needStraight = true; // MUST go straight! No side exits
-      }
-    }
-  }
-
-  const straightCount = deck.filter(c => c.d.length === 2 && c.d[0] === OPP[c.d[1]]).length;
-  const curveCount = deck.filter(c => c.d.length === 2 && c.d[0] !== OPP[c.d[1]]).length;
-
-  if (needCurve || (curveCount === 0 && Math.random() < 0.75)) {
-    const curves = TT.filter(t => t.d.length === 2 && t.d[0] !== OPP[t.d[1]]);
-    const t = curves[Math.floor(Math.random() * curves.length)];
-    return { n: t.n, d: [...t.d] };
-  }
-
-  if (needStraight || (straightCount === 0 && Math.random() < 0.75)) {
-    const straights = TT.filter(t => t.d.length === 2 && t.d[0] === OPP[t.d[1]]);
-    const t = straights[Math.floor(Math.random() * straights.length)];
-    return { n: t.n, d: [...t.d] };
-  }
-
-  // 15% chance of versatile cross track (+)
-  if (Math.random() < 0.15) {
-    const cross = TT.find(t => t.n === 'cross');
-    return { n: cross.n, d: [...cross.d] };
-  }
-
-  if (Math.random() < 0.12) {
-    const ySwitch = TT.find(t => t.n === 'y');
-    return { n: ySwitch.n, d: [...ySwitch.d] };
-  }
-
-  // 60% curves (mazes twist frequently), 40% straights
-  if (Math.random() < 0.60) {
-    const curves = TT.filter(t => t.d.length === 2 && t.d[0] !== OPP[t.d[1]]);
-    const t = curves[Math.floor(Math.random() * curves.length)];
-    return { n: t.n, d: [...t.d] };
-  } else {
-    const straights = TT.filter(t => t.d.length === 2 && t.d[0] === OPP[t.d[1]]);
-    const t = straights[Math.floor(Math.random() * straights.length)];
-    return { n: t.n, d: [...t.d] };
-  }
-}
-
-function rotD(d) {
-  if (d.length === 4) return [...d]; // Cross stays cross
-  return d.map(v => (v + 1) % 4);
-}
-
-function getRotD(piece, r) {
-  if (!piece) return [_E, _W];
-  let d = [...piece.d];
-  for (let i = 0; i < r; i++) d = rotD(d);
-  return d;
-}
-
-function getPlacementTrack(piece, gx, gy) {
-  const nextX = train.x + DX[train.exitEdge];
-  const nextY = train.y + DY[train.exitEdge];
-  if (gx !== nextX || gy !== nextY) return getRotD(piece, selRot);
-
-  const entryEdge = OPP[train.exitEdge];
-  const validExits = getValidExits(gx, gy, entryEdge);
-  for (let offset = 0; offset < 4; offset++) {
-    const directions = getRotD(piece, (selRot + offset) % 4);
-    if (directions.includes(entryEdge) && directions.some(dir => dir !== entryEdge && validExits.includes(dir))) {
-      return directions;
-    }
-  }
-  return getRotD(piece, selRot);
-}
-
-// ── Initialization ──
-function initGrid() {
-  savedMap = generateRandomMap();
-  resetGridTracks();
-  visitedCells = new Set(['1,1']);
-}
-
-function resetGridTracks() {
-  grid = []; tg = []; fog = []; revealed = new Set();
-
-  for (let y = 0; y < ROWS; y++) {
-    grid[y] = []; tg[y] = []; fog[y] = [];
-    for (let x = 0; x < COLS; x++) {
-      grid[y][x] = savedMap[y][x];
-      tg[y][x] = null;
-      fog[y][x] = 1;
-    }
-  }
-
-  // Pre-placed tracks at start runway (1,1) and (2,1)
-  tg[1][1] = { d: [_E, _W] };
-  tg[1][2] = { d: [_E, _W] };
-  grid[1][2] = T;
-}
-
-function initTrain() {
-  train = {
-    x: 1, y: 1, px: 1.5, py: 1.5, angle: 0,
-    entryEdge: _W, exitEdge: _E,
-    prog: 0.5, nx: 2, ny: 1,
-    containers: 0, passengers: 0, alive: true, stopped: false,
-    moveCount: 0, pathHistory: [], distTravel: 10.0
-  };
-  const p = getCellPathPos(1, 1, _W, _E, train.prog);
-  train.px = p.x; train.py = p.y; train.angle = p.angle;
-  for (let i = 0; i < 60; i++) {
-    train.pathHistory.push({ x: p.x - (i * 0.05), y: p.y, angle: 0, d: 10.0 - (i * 0.05) });
-  }
-}
-
-function initDeck() {
-  deck = [];
-  // Ensure starting deck has both straight and curve pieces
-  deck.push(TT.find(t => t.n === 'h'));
-  deck.push(TT.find(t => t.n === 'se'));
-  deck.push(getAdaptiveTrack());
-  selectedDeckIdx = 0;
-  selRot = 0;
-}
-
-function initGame() {
-  resize();
-  score = 0;
-  placed = 0;
-  initGrid();
-  initTrain();
-  initDeck();
-  energy = E_MAX; slowing = false; fastForward = false;
-  shields = { apar: false, begal: false, repair: false };
-  fireOn = false; fireCnt = 0; particles = [];
-  countdown = PREP_DELAY; gTime = 0;
-  stationStopTimer = 0;
-  statusMessage = ''; statusMessageTimer = 0;
-  overReason = '';
-  slowMoActive = false;
-  cardPicking = false;
-  stationChoosing = false;
-  chosenCardIdx = -1;
-  swapCooldown = 0;
-  revealFog(train.x, train.y);
-}
-
-// ── Fog of War ──
-function revealFog(cx, cy) {
-  const rInt = Math.ceil(FOG_R);
-  for (let dy = -rInt; dy <= rInt; dy++) {
-    for (let dx = -rInt; dx <= rInt; dx++) {
-      const nx = cx + dx, ny = cy + dy;
-      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && Math.abs(dx) <= FOG_R && Math.abs(dy) <= FOG_R) {
-        const key = nx + ',' + ny;
-        if (!revealed.has(key)) {
-          const distance = Math.hypot(dx, dy);
-          fog[ny][nx] = Math.max(0, Math.min(1, (distance - (FOG_R - 1.2)) / 1.2));
-          revealed.add(key);
-        }
-      }
-    }
-  }
-}
-
-function isBeacon(x, y) {
-  const c = grid[y][x];
-  return c === ST || c === SP || c === CA || c === F;
-}
-
-function isRevealed(x, y) {
-  return fog[y][x] === 0 || revealed.has(x + ',' + y);
-}
-
-// ── Direction Validation & Routing Helpers ──
-function getValidExits(x, y, entryEdge) {
-  const valid = [];
-  for (let d = 0; d < 4; d++) {
-    if (d === entryEdge) continue;
-    const nx = x + DX[d], ny = y + DY[d];
-    if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && grid[ny][nx] !== W) {
-      valid.push(d);
-    }
-  }
-  return valid;
-}
-
-function setTrainExit(dir) {
-  train.exitEdge = dir;
-  tg[train.y][train.x] = { d: [train.entryEdge, dir] };
-  spawnP(g2sx(train.x) + CELL / 2, g2sy(train.y) + CELL / 2, '#2ecc71', 10);
-}
-
-// Discard/Swap the selected deck card for a fresh adaptive piece
-function swapDeckCard() {
-  if (deck.length === 0 || swapCooldown > 0) return;
-  const oldPiece = deck[selectedDeckIdx];
-  const newPiece = getAdaptiveTrack();
-  deck[selectedDeckIdx] = newPiece;
-  selRot = 0;
-  swapCooldown = 0.35;
-
-  const sz = 54, gap = 10;
-  const sx = CW - (3 * (sz + gap) + 30) + selectedDeckIdx * (sz + gap) + sz / 2;
-  const sy = CH - HUD_B + 12 + sz / 2;
-  spawnP(sx, sy, '#ffd54f', 12);
-}
-
-// ── Track Placement Logic with Deck Selection ──
-function canPlace(gx, gy) {
-  if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) return false;
-  if (!isRevealed(gx, gy)) return false;
-  const c = grid[gy][gx];
-  if ((c === P || c === ST || c === SP || c === CA) && !tg[gy][gx]) return true;
-  return false;
-}
-
-function place(gx, gy) {
-  if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) return false;
-  if (!isRevealed(gx, gy)) return false;
-
-  // 1. If clicking an already placed track, ROTATE IT!
-  if (tg[gy][gx] && !(gx === 1 && gy === 1) && !(gx === 2 && gy === 1)) {
-    tg[gy][gx].d = rotD(tg[gy][gx].d);
-
-    if (train.x === gx && train.y === gy) {
-      const newExit = trackExit(gx, gy, train.entryEdge);
-      if (newExit !== -1) {
-        train.exitEdge = newExit;
-      }
-    }
-
-    spawnP(g2sx(gx) + CELL / 2, g2sy(gy) + CELL / 2, '#ffa726', 8);
-    return true;
-  }
-
-  // 2. Place selected card from deck
-  if (canPlace(gx, gy) && deck.length && deck[selectedDeckIdx]) {
-    const p = deck.splice(selectedDeckIdx, 1)[0];
-    const d = getPlacementTrack(p, gx, gy);
-    tg[gy][gx] = { d };
-    if (grid[gy][gx] === P) grid[gy][gx] = T;
-
-    // Draw smart adaptive track to replace it!
-    deck.push(getAdaptiveTrack());
-
-    if (selectedDeckIdx >= deck.length) selectedDeckIdx = deck.length - 1;
-    selRot = 0;
-    placed++;
-
-    if (train.x === gx && train.y === gy) {
-      const newExit = trackExit(gx, gy, train.entryEdge);
-      if (newExit !== -1) train.exitEdge = newExit;
-    }
-
-    spawnP(g2sx(gx) + CELL / 2, g2sy(gy) + CELL / 2, '#64b5f6', 8);
-    return true;
-  }
-
-  return false;
-}
-
-// ── Precise Track Geometry & Traversal (L-Curves, Straight & Cross) ──
-function getCurveData(d) {
-  const hasN = d.includes(_N), hasS = d.includes(_S);
-  const hasE = d.includes(_E), hasW = d.includes(_W);
-  if (hasN && hasE) return 'ne';
-  if (hasN && hasW) return 'nw';
-  if (hasS && hasE) return 'se';
-  if (hasS && hasW) return 'sw';
-  return null;
-}
-
-function getCurveArc(cType, entryEdge) {
-  if (cType === 'ne') {
-    if (entryEdge === _N) return { ox: 1.0, oy: 0.0, a1: Math.PI, a2: Math.PI / 2, exit: _E };
-    if (entryEdge === _E) return { ox: 1.0, oy: 0.0, a1: Math.PI / 2, a2: Math.PI, exit: _N };
-  } else if (cType === 'nw') {
-    if (entryEdge === _N) return { ox: 0.0, oy: 0.0, a1: 0.0, a2: Math.PI / 2, exit: _W };
-    if (entryEdge === _W) return { ox: 0.0, oy: 0.0, a1: Math.PI / 2, a2: 0.0, exit: _N };
-  } else if (cType === 'se') {
-    if (entryEdge === _S) return { ox: 1.0, oy: 1.0, a1: Math.PI, a2: 1.5 * Math.PI, exit: _E };
-    if (entryEdge === _E) return { ox: 1.0, oy: 1.0, a1: 1.5 * Math.PI, a2: Math.PI, exit: _S };
-  } else if (cType === 'sw') {
-    if (entryEdge === _S) return { ox: 0.0, oy: 1.0, a1: 2.0 * Math.PI, a2: 1.5 * Math.PI, exit: _W };
-    if (entryEdge === _W) return { ox: 0.0, oy: 1.0, a1: 1.5 * Math.PI, a2: 2.0 * Math.PI, exit: _S };
-  }
-  return null;
-}
-
-function getCellPathPos(gx, gy, entryEdge, exitEdge, prog) {
-  const isStraight = (entryEdge === OPP[exitEdge]);
-
-  if (isStraight) {
-    let lx, ly, ang;
-    if (entryEdge === _W && exitEdge === _E) {
-      lx = prog; ly = 0.5; ang = 0;
-    } else if (entryEdge === _E && exitEdge === _W) {
-      lx = 1.0 - prog; ly = 0.5; ang = Math.PI;
-    } else if (entryEdge === _N && exitEdge === _S) {
-      lx = 0.5; ly = prog; ang = Math.PI / 2;
-    } else {
-      lx = 0.5; ly = 1.0 - prog; ang = -Math.PI / 2;
-    }
-    return { x: gx + lx, y: gy + ly, angle: ang };
-  }
-
-  const cType = getCurveData([entryEdge, exitEdge]);
-  const arc = getCurveArc(cType, entryEdge);
-  if (!arc) {
-    return { x: gx + 0.5, y: gy + 0.5, angle: 0 };
-  }
-
-  const theta = arc.a1 + (arc.a2 - arc.a1) * prog;
-  const lx = arc.ox + 0.5 * Math.cos(theta);
-  const ly = arc.oy + 0.5 * Math.sin(theta);
-  const ang = (arc.a2 > arc.a1) ? theta + Math.PI / 2 : theta - Math.PI / 2;
-
-  return { x: gx + lx, y: gy + ly, angle: ang };
-}
-
-function trackExit(tx, ty, entryEdge) {
-  const tk = tg[ty] && tg[ty][tx];
-  if (!tk) return -1;
-
-  if (tk.d.length >= 3) {
-    const straight = OPP[entryEdge];
-    const valid = getValidExits(tx, ty, entryEdge);
-    if (tk.d.includes(straight) && valid.includes(straight)) return straight;
-    return tk.d.find(dir => dir !== entryEdge && valid.includes(dir)) ?? -1;
-  }
-
-  if (tk.d[0] === entryEdge) return tk.d[1];
-  if (tk.d[1] === entryEdge) return tk.d[0];
-  return -1;
-}
-
-function pathPositionAtDistance(distance) {
-  for (const point of train.pathHistory) {
-    if (point.d <= distance) return point;
-  }
-  return train.pathHistory[train.pathHistory.length - 1] || null;
-}
-
-function collidesWithWagons(x, y) {
-  const oldestPoint = train.pathHistory[train.pathHistory.length - 1];
-  if (!oldestPoint) return false;
-
-  for (let wagon = 1; wagon <= train.containers; wagon++) {
-    const targetDistance = train.distTravel - wagon * WAGON_SPACING;
-    if (targetDistance < oldestPoint.d) continue;
-    const position = pathPositionAtDistance(targetDistance);
-    if (position && Math.hypot(position.x - x, position.y - y) < 0.42) return true;
-  }
-  return false;
-}
-
-function ensureTrack(x, y, entryEdge) {
-  const validExits = getValidExits(x, y, entryEdge);
-  if (!validExits.length) return;
-
-  const currentExit = trackExit(x, y, entryEdge);
-  if (currentExit !== -1 && validExits.includes(currentExit)) {
-    return;
-  }
-
-  const straight = OPP[entryEdge];
-  const chosenExit = validExits.includes(straight) ? straight : validExits[0];
-  tg[y][x] = { d: [entryEdge, chosenExit] };
-}
-
-// ── Train Mechanics ──
-function updateTrain(dt) {
-  if (!train.alive || train.stopped) return;
-  const baseSpd = fastForward ? (TRAIN_SPD * FAST_F) : TRAIN_SPD;
-  const spd = slowing ? (baseSpd * SLOW_F) : baseSpd;
-  train.prog += spd * dt;
-
-  const curPos = getCellPathPos(train.x, train.y, train.entryEdge, train.exitEdge, Math.min(train.prog, 1.0));
-  const dx = curPos.x - train.px;
-  const dy = curPos.y - train.py;
-  train.distTravel = (train.distTravel || 10.0) + Math.hypot(dx, dy);
-  train.px = curPos.x;
-  train.py = curPos.y;
-  train.angle = curPos.angle;
-
-  train.pathHistory.unshift({ x: curPos.x, y: curPos.y, angle: curPos.angle, d: train.distTravel });
-  if (train.pathHistory.length > 350) train.pathHistory.pop();
-
-  if (train.prog >= 1.0) {
-    train.prog = 0;
-
-    const nextX = train.x + DX[train.exitEdge];
-    const nextY = train.y + DY[train.exitEdge];
-    const nextEntry = OPP[train.exitEdge];
-
-    if (fireOn) {
-      fireCnt++;
-      if (fireCnt >= 10) {
-        fireCnt = 0;
-        train.containers -= 1;
-        spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#ff3d00', 12);
-        if (train.containers < 0) {
-          crash('Jumlah kontainer berada di bawah nol!');
-          return;
-        }
-      }
-    }
-
-    train.moveCount++;
-    revealFog(nextX, nextY);
-
-    if (nextX < 0 || nextX >= COLS || nextY < 0 || nextY >= ROWS) {
-      crash('Kereta keluar dari batas labirin!');
-      return;
-    }
-
-    const c = grid[nextY][nextX];
-    if (c === W) {
-      crash('Kereta menabrak dinding pembatas!');
-      return;
-    }
-    if (c === F) {
-      train.x = nextX; train.y = nextY;
-      playCheckpointBeep('finish');
-      gs = STATES.WIN;
-      calcScore();
-      recordHighScore(score);
-      return;
-    }
-
-    if (c === ST || c === SP || c === CA) {
-      ensureTrack(nextX, nextY, nextEntry);
-    }
-
-    if (c === P && !tg[nextY][nextX]) {
-      crash('Tidak ada sambungan rel di depan!');
-      return;
-    }
-
-    const nextExit = trackExit(nextX, nextY, nextEntry);
-    if (nextExit === -1) {
-      crash('Rel tidak tersambung ke arah datangnya kereta!');
-      return;
-    }
-
-    const nextPosition = getCellPathPos(nextX, nextY, nextEntry, nextExit, 0);
-    if (collidesWithWagons(nextPosition.x, nextPosition.y)) {
-      crash('Lokomotif bertabrakan dengan rangkaian gerbong sendiri!');
-      return;
-    }
-
-    train.x = nextX;
-    train.y = nextY;
-    visitedCells.add(`${nextX},${nextY}`);
-    train.entryEdge = nextEntry;
-    train.exitEdge = nextExit;
-
-    if (c === ST) {
-      playCheckpointBeep('station');
-      train.stopped = true;
-      stationChoosing = true;
-      stationStopTimer = STATION_STOP;
-      train.passengers += 5 + Math.floor(Math.random() * 6);
-      train.containers += 1;
-      spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#42a5f5', 16);
-    }
-    if (c === SP) {
-      playCheckpointBeep('save');
-      fireOn = false; fireCnt = 0;
-      shields = { apar: false, begal: false, repair: false };
-      statusMessage = 'Pos Simpan: semua status aktif dibersihkan';
-      statusMessageTimer = 2.5;
-      spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#2ecc71', 14);
-    }
-    if (c === CA) {
-      playCheckpointBeep('challenge');
-      triggerChallengeArea();
-      return;
-    }
-  }
-}
-
-function crash(reason) {
-  train.alive = false;
-  overReason = reason;
-  slowMoActive = false;
-  cardPicking = false;
-  stationChoosing = false;
-  gs = STATES.OVER;
-  spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#e74c3c', 25);
-}
-
-function calcScore() {
-  score = (train.containers * 500) + (train.passengers * 100) + (deck.length * 50);
-  applyScoreMapProgression();
-}
-
-// ── Bullet Time Slow-Motion & Interactive Card Choice ──
-function triggerChallengeArea() {
-  grid[train.y][train.x] = T;
-  slowMoActive = true;
-  cardPicking = true;
-  chosenCardIdx = -1;
-  chosenCardResult = null;
-  chosenCardBlocked = null;
-
-  ensureTrack(train.x, train.y, train.entryEdge);
-
-  mysteryCards = [drawRandomChallengeCard()];
-  pickMysteryCard(0);
-}
-
-function pickMysteryCard(idx) {
-  if (chosenCardIdx !== -1) return;
-  if (!mysteryCards[idx]) return;
-  chosenCardIdx = idx;
-  const card = mysteryCards[idx];
-  chosenCardResult = card;
-  chosenCardBlocked = card.fn();
-
-  if (train.containers < 0) {
-    crash('Jumlah kontainer berada di bawah nol!');
-    return;
-  }
-
-  spawnP(CW / 2, CH / 2, card.type === 'good' ? '#2ecc71' : '#e74c3c', 20);
-}
-
-function resumeFromCard() {
-  slowMoActive = false;
-  cardPicking = false;
-  chosenCardIdx = -1;
-  spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#ffd54f', 15);
-}
-
-// ── Particles & Energy ──
-function spawnP(x, y, col, n) {
-  for (let i = 0; i < n; i++) {
-    particles.push({
-      x, y,
-      vx: (Math.random() - 0.5) * 110,
-      vy: (Math.random() - 0.5) * 110 - 20,
-      life: 0.5 + Math.random() * 0.5,
-      col, sz: 2.5 + Math.random() * 3.5
-    });
-  }
-}
-
-function updateP(dt) {
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const p = particles[i];
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 45 * dt;
-    p.life -= dt;
-    p.sz *= 0.97;
-    if (p.life <= 0) particles.splice(i, 1);
-  }
-}
-
-function smoke() {
-  if (gs !== STATES.PLAY && gs !== STATES.COUNT) return;
-  particles.push({
-    x: g2sx(train.px) + CELL / 2 + (Math.random() - 0.5) * 6,
-    y: g2sy(train.py) + CELL / 2 - 4,
-    vx: (Math.random() - 0.5) * 15,
-    vy: -25 - Math.random() * 20,
-    life: 0.7 + Math.random() * 0.4,
-    col: `rgba(200, 210, 225, ${0.35 + Math.random() * 0.3})`,
-    sz: 3 + Math.random() * 4.5
+/* ---------- aksi ---------- */
+function hideOverlays(){$g('g-pause').hidden=true;$g('g-result').hidden=true;H.rou.hidden=true;H.cd.hidden=true;H.tip.hidden=true}
+function fade(on,cb){H.fade.classList.toggle('on',on);if(cb)setTimeout(cb,on?300:20)}
+function startLevel(L){
+  L=Math.max(1,Math.min(10,L|0)); curLevel=L;
+  window.RailMaze.inGame=true;
+  fade(true,function(){
+    var app=$g('app'),bd=document.querySelector('.backdrop'); if(app)app.hidden=true; if(bd)bd.hidden=true;
+    gameEl.hidden=false; resize();
+    P.length=0;TX.length=0;TRK=[];
+    newGame(L); ended=false; lastHud={}; goT=0; hideOverlays();
+    updateHUD(true); GA.start(L); cv.focus&&cv.focus({preventScroll:true});
+    fade(false);
+    if(!raf){lastT=performance.now();raf=requestAnimationFrame(loop)}
   });
 }
-
-function updateEnergy(dt) {
-  if (slowing && energy > 0) {
-    energy = Math.max(0, energy - E_DRAIN * dt);
-    if (energy <= 0) slowing = false;
-  } else if (!slowing) {
-    energy = Math.min(E_MAX, energy + E_RECH * dt);
+function toMenu(){
+  fade(true,function(){
+    gameEl.hidden=true; hideOverlays(); S=null; window.RailMaze.inGame=false; GA.stop();
+    var app=$g('app'),bd=document.querySelector('.backdrop'); if(app)app.hidden=false; if(bd)bd.hidden=false;
+    window.RailMaze.openLevels(); fade(false);
+  });
+}
+function setPause(p){
+  if(!S||ended||S.phase==='crash'||S.phase==='won')return;
+  S.paused=p; S.hold=false; $g('g-pause').hidden=!p; if(p)$g('gp-resume').focus();
+}
+function endGame(won){
+  ended=true; S.hold=false; S.paused=false;
+  var L=curLevel,body='',foot='',title,f=S.final;
+  var rb=$g('g-rbody'),rf=$g('g-rfoot');
+  if(won){
+    var best=ldj('railmaze.best',{}),prev=best[L]|0,rec=f.total>prev;
+    if(rec){best[L]=f.total;svj('railmaze.best',best)}
+    var cur=window.RailMaze.getProgress().stars[L]|0; if(f.stars>cur)window.RailMaze.setStars(L,f.stars);
+    title='Level '+L+' Selesai';
+    var st='';for(var i=0;i<3;i++)st+='<span class="'+(i<f.stars?'on':'')+'" style="--i:'+i+'">&#9733;</span>';
+    body='<div class="res-stars" role="img" aria-label="'+f.stars+' dari 3 bintang">'+st+'</div>'+
+      '<table class="res-tab"><tbody>'+
+      '<tr><td>Sisa kontainer<small>'+f.cont+' &times; 500</small></td><td>'+fmt(Math.max(0,f.cont)*500)+'</td></tr>'+
+      '<tr><td>Total penumpang<small>'+f.pass+' &times; 100</small></td><td>'+fmt(f.pass*100)+'</td></tr>'+
+      '<tr><td>Sisa rel di dek<small>'+f.deck+' &times; 50</small></td><td>'+fmt(f.deck*50)+'</td></tr>'+
+      '<tr class="tot"><td>Total skor</td><td>'+fmt(f.total)+'</td></tr></tbody></table>'+
+      '<div class="res-goal"><span>&#9733; <b>'+fmt(f.st[0])+'</b></span><span>&#9733;&#9733; <b>'+fmt(f.st[1])+'</b></span><span>&#9733;&#9733;&#9733; <b>'+fmt(f.st[2])+'</b></span></div>'+
+      (rec?'<p class="res-rec">Rekor baru'+(prev?'':'')+'</p>':'<p class="res-hint" style="margin:8px 0 0">Rekor: '+fmt(prev)+'</p>');
+    foot=(L<10?'<button class="btn primary" data-act="next">Level Berikutnya</button>':'')+'<button class="btn'+(L<10?'':' primary')+'" data-act="retry">Ulangi</button><button class="btn" data-act="menu">Pilih Level</button>';
+    if(L>=10)body+='<p class="res-hint" style="margin:10px 0 0">Semua level di Valoria Rail Network sudah diselesaikan.</p>';
+  }else{
+    var r=REASONS[S.reason]||REASONS.wall;
+    var txt=r[0]; if(S.reason==='gate')txt='Garis finis masih tertutup. Singgahi '+(S.cfg.required-S.stationsVisited)+' stasiun lagi.';
+    title=S.reason==='minus'?'Kontainer Habis':'Kereta Gagal';
+    body='<p class="res-why">'+txt+'</p><p class="res-hint">'+r[1]+'</p><div class="res-stat"><span>Kontainer <b>'+S.containers+'</b></span><span>Penumpang <b>'+S.passengers+'</b></span><span>Langkah <b>'+S.steps+'</b></span></div>';
+    foot='<button class="btn primary" data-act="retry">Ulangi</button><button class="btn" data-act="menu">Pilih Level</button>';
   }
+  $g('g-rt').textContent=title; rb.innerHTML=body; rf.innerHTML=foot;
+  $g('g-result').hidden=false; var pb=rf.querySelector('.primary'); if(pb)pb.focus();
 }
 
-// ══════════════════════════════
-// RENDER HELPERS
-// ══════════════════════════════
-function txt(t, x, y, sz, c, a) {
-  ctx.fillStyle = c || '#fff';
-  ctx.font = `${sz || 14}px 'Segoe UI', system-ui, sans-serif`;
-  ctx.textAlign = a || 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(t, x, y);
+/* ---------- loop ---------- */
+function loop(ts){
+  raf=requestAnimationFrame(loop);
+  var dt=Math.min(.05,(ts-lastT)/1000||0); lastT=ts;
+  if(!gameEl||gameEl.hidden||!S)return;
+  if(!S.paused){update(dt);stepParticles(dt);ambient(dt)}
+  if(!S)return;
+  GA.set({run:S.phase==='running',speed:S.cfg.speed*(S.fast?2:1)*(S.slowing?.5:1),stop:S.loco.stop>0,fire:S.fire,slow:S.slowing,duck:S.phase==='roulette'||S.phase==='crash'||S.phase==='won',paused:S.paused});
+  render(S.paused?0:dt); updateHUD();
 }
 
-function txtB(t, x, y, sz, c, a) {
-  ctx.fillStyle = c || '#fff';
-  ctx.font = `bold ${sz || 14}px 'Segoe UI', system-ui, sans-serif`;
-  ctx.textAlign = a || 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(t, x, y);
+/* ---------- input ---------- */
+function cellAt(e){
+  var v=S&&S.view; if(!v)return null; var r=cv.getBoundingClientRect();
+  return {x:Math.floor((e.clientX-r.left-CW/2)/v.z+v.x),y:Math.floor((e.clientY-r.top-CH/2)/v.z+v.y)};
 }
-
-// ── Track & Grid Graphics ──
-function drawWall(x, y) {
-  ctx.fillStyle = '#181e30';
-  ctx.fillRect(x, y, CELL, CELL);
-  ctx.strokeStyle = '#0f1320';
-  ctx.lineWidth = 1.5;
-  const s = CELL / 3;
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
-      ctx.strokeRect(x + c * s, y + r * s, s, s);
-    }
-  }
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-  ctx.strokeRect(x + 1, y + 1, CELL - 2, CELL - 2);
+function initGame(){
+  gameEl=$g('game'); cv=$g('gc'); g=cv.getContext('2d');
+  H={cont:$g('h-cont'),pass:$g('h-pass'),score:$g('h-score'),status:$g('h-status'),lvl:$g('h-lvl'),req:$g('h-req'),slow:$g('h-slow'),ring:$g('h-ring'),en:$g('h-en'),slots:$g('h-slots'),left:$g('h-left'),cd:$g('g-cd'),tip:$g('g-tip'),rou:$g('g-rou'),rcard:$g('g-rcard'),rname:$g('g-rname'),rdesc:$g('g-rdesc'),rmsg:$g('g-rmsg'),fade:$g('g-fade'),erase:$g('h-erase'),fast:$g('h-fast')};
+  cv.tabIndex=-1;
+  cv.addEventListener('pointerdown',function(e){
+    if(!S||S.paused)return; e.preventDefault();
+    if(S.phase==='preview'){skipPreview();return}
+    if(e.pointerType==='mouse'&&e.button===2){rotateSlot();return}
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    var c=cellAt(e); if(!c)return;
+    if(e.pointerType==='mouse')S.hover=c;
+    if(S.erase||(e.pointerType==='mouse'&&e.shiftKey)){eraseAt(c.x,c.y);return}
+    placeAt(c.x,c.y);
+  });
+  cv.addEventListener('pointermove',function(e){if(S&&e.pointerType==='mouse')S.hover=cellAt(e)});
+  cv.addEventListener('pointerleave',function(){if(S)S.hover=null});
+  cv.addEventListener('contextmenu',function(e){e.preventDefault()});
+  H.slots.addEventListener('click',function(e){
+    var b=e.target.closest('.slot[data-i]'); if(!b||!S||S.paused)return; var i=+b.getAttribute('data-i');
+    if(S.sel===i)rotateSlot(i); else selectSlot(i);
+  });
+  H.slots.addEventListener('contextmenu',function(e){var b=e.target.closest('.slot[data-i]');e.preventDefault();if(b&&S&&!S.paused)rotateSlot(+b.getAttribute('data-i'))});
+  $g('h-rot').addEventListener('click',function(){if(S&&!S.paused)rotateSlot()});
+  H.erase.addEventListener('click',function(){if(S&&!S.paused)toggleErase()});
+  H.fast.addEventListener('click',function(){toggleFast()});
+  $g('h-pause').addEventListener('click',function(){setPause(true)});
+  var sl=H.slow;
+  function hold(v){return function(e){if(e)e.preventDefault();if(S&&!S.paused)S.hold=v}}
+  sl.addEventListener('pointerdown',function(e){hold(true)(e);try{sl.setPointerCapture(e.pointerId)}catch(_){}});
+  ['pointerup','pointercancel','lostpointercapture'].forEach(function(n){sl.addEventListener(n,hold(false))});
+  sl.addEventListener('contextmenu',function(e){e.preventDefault()});
+  $g('gp-resume').addEventListener('click',function(){setPause(false)});
+  $g('gp-retry').addEventListener('click',function(){$g('g-pause').hidden=true;startLevel(curLevel)});
+  $g('gp-menu').addEventListener('click',toMenu);
+  $g('g-rfoot').addEventListener('click',function(e){
+    var b=e.target.closest('[data-act]'); if(!b)return; var a=b.getAttribute('data-act');
+    if(a==='next')startLevel(curLevel+1); else if(a==='retry')startLevel(curLevel); else toMenu();
+  });
+  document.addEventListener('keydown',function(e){
+    if(!window.RailMaze.inGame||gameEl.hidden||!S||e.ctrlKey||e.metaKey||e.altKey)return;
+    var k=e.key;
+    if(k==='Escape'||k==='p'||k==='P'){e.preventDefault();if(!$g('g-result').hidden)return;setPause(!S.paused);return}
+    if(S.paused||!$g('g-result').hidden)return;
+    if(k===' '||e.code==='Space'){e.preventDefault();if(!e.repeat&&S.phase==='preview')skipPreview();S.hold=true;return}
+    if(k==='r'||k==='R'){e.preventDefault();rotateSlot();return}
+    if(k==='f'||k==='F'){e.preventDefault();toggleFast();return}
+    if(k==='x'||k==='X'||k==='e'||k==='E'){e.preventDefault();toggleErase();return}
+    if((k==='Delete'||k==='Backspace')&&S.hover){e.preventDefault();eraseAt(S.hover.x,S.hover.y);return}
+    if(k==='1'||k==='2'||k==='3'){selectSlot(+k-1)}
+  },true);
+  document.addEventListener('keyup',function(e){if(S&&(e.key===' '||e.code==='Space'))S.hold=false},true);
+  document.addEventListener('visibilitychange',function(){if(document.hidden&&S&&!gameEl.hidden)setPause(true)});
+  window.addEventListener('blur',function(){if(S)S.hold=false});
+  if(window.ResizeObserver)new ResizeObserver(resize).observe(cv); else window.addEventListener('resize',resize);
+  window.RailMaze.onStartLevel=function(d){startLevel(d.level)};
+  /* kait uji (dev): dipakai skrip pengujian otomatis, tidak memengaruhi permainan */
+  window.RailMaze.dev={state:function(){return S},G:G,placeAt:placeAt,selectSlot:selectSlot,skipPreview:skipPreview,eraseAt:eraseAt,toggleErase:toggleErase,toggleFast:toggleFast,GA:GA,
+    lib:{B:B,opp:opp,rotMask:rotMask,exitDir:exitDir,dirBetween:dirBetween}};
 }
-
-function drawPath(x, y) {
-  if (drawAsset('ground', x, y, CELL, CELL)) return;
-  ctx.fillStyle = '#262f47';
-  ctx.fillRect(x, y, CELL, CELL);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.02)';
-  ctx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
-}
-
-function drawTrack(x, y, tk, sz) {
-  if (!tk) return;
-  const size = sz || CELL;
-  const cx = x + size / 2, cy = y + size / 2, d = tk.d;
-
-  if (d.length === 3 && assets.trackY && assets.trackY.complete && assets.trackY.naturalWidth) {
-    const base = [_E, _W, _S];
-    const rotation = [0, 1, 2, 3].find(turn => {
-      const rotated = getRotD({ d: base }, turn);
-      return rotated.every(dir => d.includes(dir));
-    });
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((rotation || 0) * Math.PI / 2);
-    drawAsset('trackY', -size / 2, -size / 2, size, size);
-    ctx.restore();
-    return;
-  }
-
-  // Crossroad Track (+)
-  if (d.length === 4) {
-    if (drawAsset('trackCross', x, y, size, size)) return;
-    drawTrack(x, y, { d: [_E, _W] }, size);
-    drawTrack(x, y, { d: [_N, _S] }, size);
-    return;
-  }
-
-  const isStraight = (d[0] === OPP[d[1]]);
-  if (isStraight && assets.trackStraight && assets.trackStraight.complete && assets.trackStraight.naturalWidth) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    if (d[0] === _N || d[0] === _S) ctx.rotate(Math.PI / 2);
-    drawAsset('trackStraight', -size / 2, -size / 2, size, size);
-    ctx.restore();
-    return;
-  }
-  if (!isStraight && assets.trackCurve && assets.trackCurve.complete && assets.trackCurve.naturalWidth) {
-    const curveRotation = { se: 0, sw: Math.PI / 2, nw: Math.PI, ne: -Math.PI / 2 }[getCurveData(d)];
-    if (curveRotation !== undefined) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(curveRotation);
-      drawAsset('trackCurve', -size / 2, -size / 2, size, size);
-      ctx.restore();
-      return;
-    }
-  }
-  const ts = size / 5;
-
-  if (isStraight) {
-    const hz = (d[0] === _E || d[0] === _W);
-    if (hz) {
-      ctx.fillStyle = '#4e342e';
-      ctx.fillRect(x, cy - size * 0.28, size, size * 0.56);
-      ctx.strokeStyle = '#3e2723';
-      ctx.lineWidth = 3;
-      for (let i = 1; i < 5; i++) {
-        ctx.beginPath();
-        ctx.moveTo(x + i * ts, cy - size * 0.25);
-        ctx.lineTo(x + i * ts, cy + size * 0.25);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#cfd8dc';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(x, cy - size * 0.14); ctx.lineTo(x + size, cy - size * 0.14); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x, cy + size * 0.14); ctx.lineTo(x + size, cy + size * 0.14); ctx.stroke();
-    } else {
-      ctx.fillStyle = '#4e342e';
-      ctx.fillRect(cx - size * 0.28, y, size * 0.56, size);
-      ctx.strokeStyle = '#3e2723';
-      ctx.lineWidth = 3;
-      for (let i = 1; i < 5; i++) {
-        ctx.beginPath();
-        ctx.moveTo(cx - size * 0.25, y + i * ts);
-        ctx.lineTo(cx + size * 0.25, y + i * ts);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#cfd8dc';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(cx - size * 0.14, y); ctx.lineTo(cx - size * 0.14, y + size); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx + size * 0.14, y); ctx.lineTo(cx + size * 0.14, y + size); ctx.stroke();
-    }
-  } else {
-    // Curved Siku L
-    const cType = getCurveData(d);
-    let ox_arc = 0, oy_arc = 0, a1 = 0, a2 = 0;
-
-    if (cType === 'ne') {
-      ox_arc = x + size; oy_arc = y;
-      a1 = Math.PI / 2; a2 = Math.PI;
-    } else if (cType === 'nw') {
-      ox_arc = x; oy_arc = y;
-      a1 = 0.0; a2 = Math.PI / 2;
-    } else if (cType === 'se') {
-      ox_arc = x + size; oy_arc = y + size;
-      a1 = Math.PI; a2 = 1.5 * Math.PI;
-    } else if (cType === 'sw') {
-      ox_arc = x; oy_arc = y + size;
-      a1 = 1.5 * Math.PI; a2 = 2.0 * Math.PI;
-    }
-
-    const R = size / 2;
-
-    ctx.strokeStyle = '#4e342e';
-    ctx.lineWidth = size * 0.54;
-    ctx.lineCap = 'butt';
-    ctx.beginPath();
-    ctx.arc(ox_arc, oy_arc, R, a1, a2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#3e2723';
-    ctx.lineWidth = 3;
-    for (let i = 1; i < 5; i++) {
-      const ang = a1 + (a2 - a1) * (i / 5);
-      const rInner = R - size * 0.24;
-      const rOuter = R + size * 0.24;
-      ctx.beginPath();
-      ctx.moveTo(ox_arc + rInner * Math.cos(ang), oy_arc + rInner * Math.sin(ang));
-      ctx.lineTo(ox_arc + rOuter * Math.cos(ang), oy_arc + rOuter * Math.sin(ang));
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = '#cfd8dc';
-    ctx.lineWidth = 2.5;
-
-    ctx.beginPath();
-    ctx.arc(ox_arc, oy_arc, R - size * 0.14, a1, a2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(ox_arc, oy_arc, R + size * 0.14, a1, a2);
-    ctx.stroke();
-  }
-}
-
-// ── Beacons & Nodes ──
-function drawStart(x, y) {
-  if (drawAsset('start', x, y, CELL, CELL)) return;
-  ctx.fillStyle = 'rgba(46, 204, 113, 0.25)';
-  ctx.fillRect(x, y, CELL, CELL);
-  txt('🚩', x + CELL * 0.18, y + CELL * 0.5, CELL * 0.42);
-}
-
-function drawFinish(x, y) {
-  if (drawAsset('finish', x, y, CELL, CELL)) return;
-  const s = CELL / 4;
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#111726';
-      ctx.fillRect(x + c * s, y + r * s, s, s);
-    }
-  }
-  const gt = Date.now() / 1000;
-  ctx.strokeStyle = `rgba(255, 183, 3, ${0.5 + 0.4 * Math.sin(gt * 3.5)})`;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(x + 1, y + 1, CELL - 2, CELL - 2);
-}
-
-function drawStation(x, y) {
-  if (drawAsset('station', x, y, CELL, CELL)) return;
-  ctx.fillStyle = 'rgba(33, 150, 243, 0.22)';
-  ctx.fillRect(x, y, CELL, CELL);
-  const gt = Date.now() / 1000, r = CELL * 0.38 + Math.sin(gt * 2.5) * 3;
-  ctx.beginPath();
-  ctx.arc(x + CELL / 2, y + CELL / 2, r, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(33, 150, 243, ${0.18 + 0.12 * Math.sin(gt * 2.5)})`;
-  ctx.fill();
-  txt('🏢', x + CELL * 0.15, y + CELL * 0.5, CELL * 0.42);
-}
-
-function drawSave(x, y) {
-  if (drawAsset('savePoint', x, y, CELL, CELL)) return;
-  ctx.fillStyle = 'rgba(46, 204, 113, 0.22)';
-  ctx.fillRect(x, y, CELL, CELL);
-  const gt = Date.now() / 1000, r = CELL * 0.38 + Math.sin(gt * 3) * 3;
-  ctx.beginPath();
-  ctx.arc(x + CELL / 2, y + CELL / 2, r, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(46, 204, 113, ${0.18 + 0.12 * Math.sin(gt * 3)})`;
-  ctx.fill();
-  txt('🛡️', x + CELL * 0.15, y + CELL * 0.5, CELL * 0.4);
-}
-
-function drawChallenge(x, y) {
-  if (drawAsset('challenge', x, y, CELL, CELL)) return;
-  ctx.fillStyle = 'rgba(156, 39, 176, 0.25)';
-  ctx.fillRect(x, y, CELL, CELL);
-  const gt = Date.now() / 1000, r = CELL * 0.38 + Math.sin(gt * 3.2) * 4;
-  ctx.beginPath();
-  ctx.arc(x + CELL / 2, y + CELL / 2, r, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(255, 193, 7, ${0.2 + 0.14 * Math.sin(gt * 3.2)})`;
-  ctx.fill();
-  txt('🎲', x + CELL * 0.15, y + CELL * 0.5, CELL * 0.4);
-}
-
-function drawFogLayer(x, y, opacity) {
-  if (opacity <= 0) return;
-
-  const boardX = ox(), boardY = oy(), boardW = COLS * CELL, boardH = ROWS * CELL;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, CELL, CELL);
-  ctx.clip();
-  ctx.fillStyle = `rgba(11, 13, 23, ${opacity * 0.92})`;
-  ctx.fillRect(x, y, CELL, CELL);
-  ctx.globalAlpha = opacity * 0.2;
-  drawAsset('fogDark', boardX, boardY, boardW, boardH);
-  ctx.globalAlpha = opacity * 0.18;
-  drawAsset('fogDense', boardX, boardY, boardW, boardH);
-  ctx.globalAlpha = opacity * 0.16;
-  drawAsset('fogWisps', boardX, boardY, boardW, boardH);
-  ctx.restore();
-}
-
-function beginMapClip() {
-  const x = ox(), y = oy(), width = COLS * CELL, height = ROWS * CELL;
-  const radius = Math.max(4, CELL * 0.22);
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x, y, width, height, radius);
-  ctx.clip();
-  return { x, y, width, height, radius };
-}
-
-function drawGrid() {
-  const mapBounds = beginMapClip();
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
-      const sx = g2sx(x), sy = g2sy(y), c = grid[y][x];
-      const vis = isRevealed(x, y), bcn = isBeacon(x, y);
-
-      if (vis || bcn) {
-        if (c === W) {
-          drawWall(sx, sy);
-        } else {
-          drawPath(sx, sy);
-          if (c === S) drawStart(sx, sy);
-          if (c === F) drawFinish(sx, sy);
-          if (c === ST) drawStation(sx, sy);
-          if (c === SP) drawSave(sx, sy);
-          if (c === CA) drawChallenge(sx, sy);
-          if (tg[y][x]) drawTrack(sx, sy, tg[y][x]);
-        }
-      }
-
-      const fogAlpha = vis ? fog[y][x] : bcn ? 0.62 : 1;
-      drawFogLayer(sx, sy, fogAlpha);
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(sx, sy, CELL, CELL);
-    }
-  }
-
-  // Draw interactive direction arrows on current train node when stopped / choosing
-  if (train.alive && (stationChoosing || slowMoActive)) {
-    const valid = getValidExits(train.x, train.y, train.entryEdge);
-    for (const d of valid) {
-      const arrowX = g2sx(train.x + DX[d]);
-      const arrowY = g2sy(train.y + DY[d]);
-      const isSelected = (train.exitEdge === d);
-
-      ctx.save();
-      ctx.fillStyle = isSelected ? 'rgba(46, 204, 113, 0.45)' : 'rgba(255, 183, 3, 0.3)';
-      ctx.fillRect(arrowX + 2, arrowY + 2, CELL - 4, CELL - 4);
-      ctx.strokeStyle = isSelected ? '#2ecc71' : '#ffb703';
-      ctx.lineWidth = isSelected ? 3 : 1.5;
-      ctx.strokeRect(arrowX + 2, arrowY + 2, CELL - 4, CELL - 4);
-      txt(DIR_ICONS[d], arrowX + CELL / 2, arrowY + CELL / 2, 22, '#fff', 'center');
-      ctx.restore();
-
-      buttons.push({ x: arrowX, y: arrowY, w: CELL, h: CELL, id: `choose_dir_${d}` });
-    }
-  }
-
-  // Hover Cell Indicator: previews selected piece from deck!
-  if (hoverCell && (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    const { gx, gy } = hoverCell;
-    if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
-      const sx = g2sx(gx), sy = g2sy(gy);
-      if (canPlace(gx, gy)) {
-        ctx.strokeStyle = 'rgba(46, 204, 113, 0.85)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(sx + 1, sy + 1, CELL - 2, CELL - 2);
-        if (deck.length && deck[selectedDeckIdx]) {
-          ctx.globalAlpha = 0.55;
-          drawTrack(sx, sy, { d: getRotD(deck[selectedDeckIdx], selRot) });
-          ctx.globalAlpha = 1.0;
-        }
-      } else if (tg[gy][gx] && !(gx === 1 && gy === 1) && !(gx === 2 && gy === 1)) {
-        ctx.strokeStyle = 'rgba(255, 183, 3, 0.8)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(sx + 1, sy + 1, CELL - 2, CELL - 2);
-        txt('🔄', sx + CELL * 0.15, sy + CELL * 0.2, 12);
-      } else {
-        ctx.strokeStyle = 'rgba(231, 76, 60, 0.3)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(sx + 1, sy + 1, CELL - 2, CELL - 2);
-      }
-    }
-  }
-
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(207, 216, 220, 0.55)';
-  ctx.lineWidth = Math.max(1, CELL * 0.035);
-  ctx.beginPath();
-  ctx.roundRect(mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height, mapBounds.radius);
-  ctx.stroke();
-}
-
-// ── Locomotive & Containers ──
-function drawLoco() {
-  if (gs === STATES.MENU || gs === STATES.HOWTO) return;
-
-  beginMapClip();
-
-  for (let w = 1; w <= train.containers; w++) {
-    const targetD = (train.distTravel || 10.0) - w * WAGON_SPACING;
-    const pos = pathPositionAtDistance(targetD) || { x: train.px - w * WAGON_SPACING, y: train.py, angle: 0 };
-    const wx = g2sx(pos.x), wy = g2sy(pos.y);
-    const sw = CELL * 0.82, sh = CELL * 0.65;
-
-    ctx.save();
-    ctx.translate(wx, wy);
-    ctx.rotate(pos.angle || 0);
-
-    const wagonAsset = fireOn ? 'burningWagon' : 'wagon';
-    if (!drawAsset(wagonAsset, -sw / 2, -sh / 2, sw, sh)) {
-      ctx.fillStyle = '#5d4037';
-      ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
-      ctx.strokeStyle = '#8d6e63';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(-sw / 2, -sh / 2, sw, sh);
-      txt('📦', -sw * 0.35, 0, sw * 0.55);
-    }
-
-    ctx.restore();
-  }
-
-  const lx = g2sx(train.px), ly = g2sy(train.py);
-  const lw = CELL * 1.04, lh = CELL * 0.76;
-
-  ctx.save();
-  ctx.translate(lx, ly);
-  ctx.rotate(train.angle || 0);
-
-  const beamGrad = ctx.createRadialGradient(lw / 2, 0, 2, lw / 2 + CELL * 0.8, 0, CELL * 0.8);
-  beamGrad.addColorStop(0, 'rgba(255, 235, 59, 0.6)');
-  beamGrad.addColorStop(1, 'rgba(255, 235, 59, 0)');
-  ctx.fillStyle = beamGrad;
-  ctx.beginPath();
-  ctx.arc(lw / 2 + CELL * 0.4, 0, CELL * 0.8, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (!drawAsset('locomotive', -lw / 2, -lh / 2, lw, lh)) {
-    ctx.fillStyle = '#b71c1c';
-    ctx.fillRect(-lw / 2, -lh / 2, lw, lh);
-    ctx.fillStyle = '#d32f2f';
-    ctx.fillRect(-lw / 2 + 2, -lh / 2 + 2, lw - 4, lh - 4);
-    txt('🚂', -lw * 0.35, 0, lw * 0.65);
-  }
-
-  ctx.restore();
-  ctx.restore();
-}
-
-function drawParticles() {
-  for (const p of particles) {
-    ctx.globalAlpha = Math.max(0, p.life);
-    ctx.fillStyle = p.col;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.sz, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1.0;
-}
-
-// ── HUD Graphics ──
-function btn(label, x, y, w, h, id, color) {
-  ctx.fillStyle = color || 'rgba(38, 47, 71, 0.85)';
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x, y, w, h);
-  txt(label, x + w / 2, y + h / 2, 14, '#fff', 'center');
-  buttons.push({ x, y, w, h, id });
-}
-
-function drawHUD() {
-  ctx.fillStyle = 'rgba(15, 19, 34, 0.9)';
-  ctx.fillRect(0, 0, CW, HUD_T);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath(); ctx.moveTo(0, HUD_T); ctx.lineTo(CW, HUD_T); ctx.stroke();
-
-  if (drawAsset('hudContainer', 6, 9, 88, 36)) {
-    drawAsset('containerIcon', 10, 13, 26, 26);
-    txtB(String(train.containers), 73, HUD_T / 2, 15, '#ffb703', 'center');
-  } else {
-    txt(`📦 ${train.containers}`, 16, HUD_T / 2, 16, '#ffb703');
-  }
-  if (drawAsset('hudPassenger', 98, 9, 88, 36)) {
-    drawAsset('passengerIcon', 102, 13, 26, 26);
-    txtB(String(train.passengers), 165, HUD_T / 2, 15, '#64b5f6', 'center');
-  } else {
-    txt(`👥 ${train.passengers}`, 94, HUD_T / 2, 16, '#64b5f6');
-  }
-
-  let sx = CW / 2 - 80;
-  if (gs === STATES.PREPARE) {
-    const gt = Date.now() / 1000;
-    const pulse = 0.85 + 0.15 * Math.sin(gt * 4);
-    btn('▶ JALANKAN KERETA', CW / 2 - 110, 8, 170, 36, 'start_train', `rgba(46, 125, 50, ${pulse})`);
-    btn('🎲 ACAK MAP', CW / 2 + 68, 8, 100, 36, 'reroll_map', '#455a64');
-  } else if (stationChoosing) {
-    txtB(`🏢 STASIUN: PILIH ARAH (${stationStopTimer.toFixed(1)}s)`, CW / 2, HUD_T / 2, 16, '#4fc3f7', 'center');
-  } else if (statusMessageTimer > 0) {
-    txtB(statusMessage, CW / 2, HUD_T / 2, 13, '#81c784', 'center');
-  } else if (gs === STATES.COUNT) {
-    txtB(`Kereta melaju: ${Math.ceil(countdown)}s`, CW / 2, HUD_T / 2, 18, '#ff9800', 'center');
-  } else if (slowMoActive) {
-    const gt = Date.now() / 1000;
-    const p = 0.8 + 0.2 * Math.sin(gt * 6);
-    txtB('⏳ BULLET TIME: PILIH KARTU', CW / 2, HUD_T / 2, 17, `rgba(255, 183, 3, ${p})`, 'center');
-  } else {
-    if (fireOn) { txt('🔥', sx, HUD_T / 2, 18); sx += 26; }
-    if (shields.apar) { txt('🧯', sx, HUD_T / 2, 16); sx += 24; }
-    if (shields.begal) { txt('🛡️', sx, HUD_T / 2, 16); sx += 24; }
-    if (shields.repair) { txt('🔧', sx, HUD_T / 2, 16); sx += 24; }
-  }
-
-  calcScore();
-  if (drawAsset('hudScore', CW - 260, 9, 118, 36)) {
-    drawAsset('scoreIcon', CW - 253, 14, 25, 25);
-    txtB(String(score), CW - 151, HUD_T / 2, 15, '#ffca28', 'right');
-  } else {
-    txt(`Skor: ${score}`, CW - 185, HUD_T / 2, 16, '#ffca28', 'right');
-  }
-  if (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) {
-    const fastCol = fastForward ? '#d84315' : 'rgba(38, 47, 71, 0.9)';
-    btn(fastForward ? '⏩ 2X' : '▶ 1X', CW - 110, 11, 58, 32, 'toggle_fast', fastCol);
-    btn('⏸️', CW - 44, 11, 32, 32, 'pause');
-  }
-
-  // Bottom Navigation Bar
-  ctx.fillStyle = 'rgba(15, 19, 34, 0.9)';
-  ctx.fillRect(0, CH - HUD_B, CW, HUD_B);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath(); ctx.moveTo(0, CH - HUD_B); ctx.lineTo(CW, CH - HUD_B); ctx.stroke();
-
-  drawSlowBtn();
-  const ffCol = fastForward ? '#d84315' : 'rgba(38, 47, 71, 0.85)';
-  btn(fastForward ? '⏩ 2X AKTIF' : '▶ 1X NORMAL', 92, CH - HUD_B + 18, 98, 36, 'toggle_fast', ffCol);
-  drawDeck();
-
-  if (stationChoosing) {
-    drawStationRoutingPanel();
-  }
-}
-
-function drawStationRoutingPanel() {
-  const panelH = 46;
-  const py = CH - HUD_B - panelH - 6;
-  ctx.fillStyle = 'rgba(15, 25, 45, 0.95)';
-  ctx.fillRect(10, py, CW - 20, panelH);
-  ctx.strokeStyle = '#29b6f6';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(10, py, CW - 20, panelH);
-
-  txtB('🏢 PILIH ARAH KELUAR:', 24, py + panelH / 2, 13, '#4fc3f7');
-
-  const valid = getValidExits(train.x, train.y, train.entryEdge);
-  let btnX = 180;
-  for (const d of valid) {
-    const isSel = (train.exitEdge === d);
-    const col = isSel ? '#2e7d32' : 'rgba(38, 47, 71, 0.85)';
-    btn(`${DIR_ICONS[d]} ${DIR_NAMES[d].split(' ')[0]}`, btnX, py + 7, 95, 32, `choose_dir_${d}`, col);
-    btnX += 105;
-  }
-  txt('Berangkat otomatis setelah jeda stasiun', CW - 22, py + panelH / 2, 11, '#90a4ae', 'right');
-}
-
-function drawSlowBtn() {
-  const cx = 52, cy = CH - HUD_B / 2, r = 27;
-  const energyAsset = slowing ? 'slowPressed' : energy > 80 ? 'slow100' : energy > 55 ? 'slow75' : energy > 30 ? 'slow50' : energy > 5 ? 'slow25' : 'slow0';
-  if (drawAsset(energyAsset, cx - 30, cy - 30, 60, 60)) return;
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.stroke();
-
-  const pct = energy / E_MAX;
-  ctx.strokeStyle = slowing ? '#e74c3c' : (pct > 0.3 ? '#2ecc71' : '#f39c12');
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
-  ctx.stroke();
-
-  ctx.fillStyle = slowing ? 'rgba(231, 76, 60, 0.25)' : 'rgba(255, 255, 255, 0.06)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 4, 0, Math.PI * 2);
-  ctx.fill();
-
-  txt(slowing ? '⏳' : '⚡', cx - 9, cy, 17);
-  txt('SLOW', cx - 14, cy + r + 13, 9, '#8a99ad');
-}
-
-// ── Interactive Deck Selection with Recycle/Swap Feature ──
-function drawDeck() {
-  const sz = 54, gap = 10;
-  const sx = CW - (3 * (sz + gap) + 30), y = CH - HUD_B + 12;
-
-  // Deck Controls Info & Swap Button
-  txt('Pilih Rel:', sx - 78, y + 12, 11, '#8a99ad');
-  txt('[1, 2, 3]', sx - 78, y + 26, 11, '#64b5f6');
-
-  // Swap / Recycle Card Button
-  const canSwap = (swapCooldown <= 0);
-  const swapCol = canSwap ? 'rgba(255, 183, 3, 0.25)' : 'rgba(60, 60, 75, 0.25)';
-  btn('🔀 [X] Tukar', sx - 84, y + 36, 76, 26, 'deck_swap', swapCol);
-
-  for (let i = 0; i < deck.length && i < 3; i++) {
-    const bx = sx + i * (sz + gap);
-    const isSelected = (i === selectedDeckIdx);
-
-    ctx.save();
-    if (isSelected) {
-      ctx.shadowColor = '#ffb703';
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = '#1e385c';
-      ctx.strokeStyle = '#ffb703';
-      ctx.lineWidth = 2.5;
-    } else {
-      ctx.fillStyle = '#1c2236';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = 1;
-    }
-
-    ctx.fillRect(bx, y, sz, sz);
-    ctx.strokeRect(bx, y, sz, sz);
-
-    // Draw track piece in card
-    const d = isSelected ? getRotD(deck[i], selRot) : [...deck[i].d];
-    drawTrack(bx + 3, y + 3, { d }, sz - 6);
-
-    // Number hotkey badge
-    ctx.fillStyle = isSelected ? '#ffb703' : 'rgba(255, 255, 255, 0.5)';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${i + 1}`, bx + 4, y + 11);
-
-    if (isSelected) {
-      txtB(deck[i].d.length === 4 ? '[+] Silang' : deck[i].d.length === 3 ? '[Y] Wesel' : '[R] Putar', bx + sz / 2, y + sz - 7, 9, '#ffb703', 'center');
-    }
-
-    ctx.restore();
-    buttons.push({ x: bx, y, w: sz, h: sz, id: `select_deck_${i}` });
-  }
-}
-
-// ── Interactive Bullet-Time Card Choice Overlay ──
-function drawCardChoiceOverlay() {
-  const gt = Date.now() / 1000;
-  const alpha = 0.75 + 0.05 * Math.sin(gt * 3);
-  ctx.fillStyle = `rgba(10, 8, 22, ${alpha})`;
-  ctx.fillRect(0, HUD_T, CW, CH - HUD_T - HUD_B);
-
-  const card = mysteryCards[0];
-  const cardW = 145, cardH = 195;
-  const cardX = CW / 2 - cardW / 2, cardY = HUD_T + 75;
-  txtB('KARTU TANTANGAN', CW / 2, HUD_T + 30, 19, '#ffb703', 'center');
-  txt('Efek kartu telah diterapkan. Tentukan arah keluar:', CW / 2, HUD_T + 54, 13, '#b0bec5', 'center');
-  if (!drawAsset(card.asset, cardX, cardY, cardW, cardH)) {
-    ctx.fillStyle = card.type === 'good' ? '#1b4332' : '#49111c';
-    ctx.fillRect(cardX, cardY, cardW, cardH);
-    ctx.strokeStyle = card.type === 'good' ? '#2ecc71' : '#e74c3c';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(cardX, cardY, cardW, cardH);
-    txt(card.emoji, CW / 2, cardY + cardH * 0.35, 38, '#fff', 'center');
-    txtB(card.name, CW / 2, cardY + cardH * 0.58, 13, '#fff', 'center');
-    txt(card.desc, CW / 2, cardY + cardH * 0.76, 11, '#d7e0e8', 'center');
-  }
-  ctx.strokeStyle = card.type === 'good' ? '#ffca28' : '#fff';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(cardX + 2, cardY + 2, cardW - 4, cardH - 4);
-  txtB(chosenCardBlocked || 'EFEK DITERAPKAN', CW / 2, cardY + cardH - 13, 9, '#ffca28', 'center');
-
-  // Routing selector in Challenge Area
-  const routeY = cardY + cardH + 15;
-  txtB('🧭 PILIH ARAH KELUAR DARI AREA TANTANGAN:', CW / 2, routeY + 8, 13, '#ffca28', 'center');
-
-  const valid = getValidExits(train.x, train.y, train.entryEdge);
-  const btnTotalW = valid.length * 105;
-  let startBx = CW / 2 - btnTotalW / 2;
-
-  for (const d of valid) {
-    const isSel = (train.exitEdge === d);
-    const col = isSel ? '#2e7d32' : 'rgba(45, 55, 80, 0.9)';
-    btn(`${DIR_ICONS[d]} ${DIR_NAMES[d].split(' ')[0]}`, startBx, routeY + 24, 95, 32, `choose_dir_${d}`, col);
-    startBx += 105;
-  }
-
-  if (chosenCardIdx !== -1) {
-    const btnW = 250, btnH = 38;
-    btn('▶ LANJUTKAN PERJALANAN', CW / 2 - btnW / 2, routeY + 70, btnW, btnH, 'card_resume', '#2e7d32');
-  }
-}
-
-// ── Overlay Menus ──
-function drawMenu() {
-  ctx.fillStyle = '#0b0d17';
-  ctx.fillRect(0, 0, CW, CH);
-
-  const background = assets.background;
-  if (background && background.complete && background.naturalWidth) {
-    const scale = Math.max(CW / background.naturalWidth, CH / background.naturalHeight);
-    const width = background.naturalWidth * scale;
-    const height = background.naturalHeight * scale;
-    ctx.drawImage(background, (CW - width) / 2, (CH - height) / 2, width, height);
-    ctx.fillStyle = 'rgba(7, 10, 20, 0.48)';
-    ctx.fillRect(0, 0, CW, CH);
-  }
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < CW; i += 40) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, CH); ctx.stroke(); }
-  for (let j = 0; j < CH; j += 40) { ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(CW, j); ctx.stroke(); }
-
-  txtB('🚂 RAILMAZE', CW / 2, CH * 0.22, 44, '#f0f3f8', 'center');
-  txtB('EXPRESS LOGISTICS', CW / 2, CH * 0.30, 20, '#ffb703', 'center');
-  txt('Dek rel adaptif dengan labirin, pemilihan kartu & navigasi dinamis!', CW / 2, CH * 0.39, 14, '#8a99ad', 'center');
-  txtB(`SKOR TERTINGGI: ${highScore}`, CW / 2, CH * 0.45, 16, '#ffca28', 'center');
-
-  const bw = 220, bh = 50, bx = CW / 2 - bw / 2;
-  let by = CH * 0.50;
-  btn('▶ MULAI PERMAINAN', bx, by, bw, bh, 'start', '#2e7d32');
-  by = CH * 0.62;
-  btn('❓ CARA BERMAIN', bx, by, bw, bh, 'howto', '#1565c0');
-
-  txt('v1.5 • Adaptive Track Generation & Card Recycling', CW / 2, CH * 0.94, 11, '#546e7a', 'center');
-}
-
-function drawHowTo() {
-  ctx.fillStyle = 'rgba(11, 13, 23, 0.97)';
-  ctx.fillRect(0, 0, CW, CH);
-
-  txtB('📖 CARA BERMAIN / HOW TO PLAY', CW / 2, 34, 22, '#ffb703', 'center');
-  txt('RAILMAZE: EXPRESS LOGISTICS', CW / 2, 56, 12, '#64b5f6', 'center');
-
-  const sections = [
-    {
-      title: '🎯 TUJUAN PERMAINAN (OBJECTIVE)',
-      items: [
-        '• Susun jalur rel dari Titik Awal (S) menuju Garis Akhir (F) melalui lorong labirin.',
-        '• Singgahi Stasiun (ST) untuk mengangkut Penumpang (👥) dan raih skor setinggi mungkin.',
-        '• Jaga seluruh Kontainer (📦) dari bahaya agar kereta tidak anjlok atau meledak.'
-      ]
-    },
-    {
-      title: '🧩 DEK REL, ROTASI & DAUR ULANG (TRACK DECK)',
-      items: [
-        '• Pilih Slot Rel 1, 2, atau 3 (tombol [1], [2], [3] atau klik kartu dek bawah).',
-        '• Tekan [R] atau Klik Kanan untuk memutar arah keping rel terpilih.',
-        '• Tekan [X] atau klik [🔀 Tukar] untuk mendaur ulang rel menjadi keping baru yang adaptif.',
-        '• Klik Kiri petak lorong kosong di depan kereta untuk meletakkan rel.',
-        '• Klik Kiri rel yang sudah terpasang di map untuk memutar sambungannya.'
-      ]
-    },
-    {
-      title: '⚡ KONTROL KECEPATAN (SPEED CONTROLS)',
-      items: [
-        '• Hitung mundur persiapan: 5 detik sebelum kereta mulai berjalan.',
-        '• Tombol [F] / [⏩ 2X]: Mempercepat laju kereta 2 kali lipat saat rel sudah siap.',
-        '• Tombol [Space] / [⏳ SLOW]: Memperlambat kereta menjadi 0,5x dengan energi cadangan.'
-      ]
-    },
-    {
-      title: '🏢 STASIUN & KARTU TANTANGAN (TRIGGERS & WESEL)',
-      items: [
-        '• Stasiun (ST): +1 kontainer, +5–10 penumpang; pilih arah. Kereta berangkat setelah 1,5 detik.',
-        '• Pos Simpan (SP): Membersihkan semua status aktif, termasuk api dan perlindungan sekali pakai.',
-        '• Area Tantangan (🎲): Ambil 1 kartu acak yang efeknya langsung diterapkan, lalu pilih arah keluar.'
-      ]
-    }
-  ];
-
-  let curY = 82;
-  for (const sec of sections) {
-    txtB(sec.title, 36, curY, 13, '#4fc3f7');
-    curY += 20;
-    for (const it of sec.items) {
-      txt(it, 44, curY, 11, '#cfd8dc');
-      curY += 18;
-    }
-    curY += 10;
-  }
-
-  const bw = 200, bh = 42, bx = CW / 2 - bw / 2, by = CH - 54;
-  btn('✕ KEMBALI KE MENU', bx, by, bw, bh, 'back', '#c62828');
-}
-
-function drawOverScreen() {
-  ctx.fillStyle = 'rgba(11, 13, 23, 0.88)';
-  ctx.fillRect(0, 0, CW, CH);
-
-  txtB('💥 GAME OVER', CW / 2, CH * 0.30, 38, '#e74c3c', 'center');
-  txt(overReason, CW / 2, CH * 0.40, 16, '#ffcdd2', 'center');
-
-  const bw = 180, bh = 48, bx = CW / 2 - bw / 2;
-  btn('🔄 ULANGI (MAP INI)', bx, CH * 0.50, bw, bh, 'retry_same', '#37474f');
-  btn('🎲 PETA ACAK BARU', bx, CH * 0.62, bw, bh, 'retry_new', '#2e7d32');
-  btn('MENU UTAMA', bx, CH * 0.74, bw, bh, 'back', '#c62828');
-}
-
-function drawWinScreen() {
-  ctx.fillStyle = 'rgba(11, 13, 23, 0.9)';
-  ctx.fillRect(0, 0, CW, CH);
-
-  txtB('🎉 LEVEL SELESAI!', CW / 2, CH * 0.20, 38, '#2ecc71', 'center');
-
-  let stars = '★☆☆';
-  if (score >= 1000) stars = '★★★';
-  else if (score >= 500) stars = '★★☆';
-  txt(stars, CW / 2, CH * 0.30, 40, '#ffca28', 'center');
-
-  txt(`Total Skor: ${score}`, CW / 2, CH * 0.40, 22, '#fff', 'center');
-  txt(`📦 Kontainer Tersisa: ${train.containers}`, CW / 2, CH * 0.48, 15, '#b0bec5', 'center');
-  txt(`👥 Penumpang Selamat: ${train.passengers}`, CW / 2, CH * 0.53, 15, '#b0bec5', 'center');
-  txt(`🛤️ Rel Terpasang: ${placed}`, CW / 2, CH * 0.58, 15, '#b0bec5', 'center');
-
-  const bw = 190, bh = 48, bx = CW / 2 - bw / 2;
-  btn('🎲 MAIN PETA BARU', bx, CH * 0.68, bw, bh, 'retry_new', '#2e7d32');
-  btn('MENU UTAMA', bx, CH * 0.78, bw, 40, 'back', '#c62828');
-}
-
-function drawPauseScreen() {
-  ctx.fillStyle = 'rgba(11, 13, 23, 0.85)';
-  ctx.fillRect(0, 0, CW, CH);
-
-  txtB('⏸️ PERMAINAN DIJEDA', CW / 2, CH * 0.32, 32, '#f0f3f8', 'center');
-  const bw = 180, bh = 46, bx = CW / 2 - bw / 2;
-  btn('LANJUTKAN', bx, CH * 0.44, bw, bh, 'resume', '#1565c0');
-  btn('🎲 BUAT PETA BARU', bx, CH * 0.54, bw, bh, 'reroll_map', '#2e7d32');
-  btn('MENU UTAMA', bx, CH * 0.64, bw, bh, 'back', '#c62828');
-}
-
-// ══════════════════════════════
-// MAIN ENGINE LOOP
-// ══════════════════════════════
-function update(dt) {
-  if (dt > 0.1) dt = 0.1;
-
-  if (statusMessageTimer > 0) statusMessageTimer = Math.max(0, statusMessageTimer - dt);
-
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
-      if (revealed.has(x + ',' + y) && fog[y][x] > 0) {
-        fog[y][x] = Math.max(0, fog[y][x] - dt * 0.9);
-      }
-    }
-  }
-
-  if (swapCooldown > 0) {
-    swapCooldown -= dt;
-  }
-
-  if (gs === STATES.COUNT) {
-    countdown -= dt;
-    if (countdown <= 0) {
-      gs = STATES.PLAY;
-    }
-  }
-
-  if (gs === STATES.PLAY) {
-    if (stationChoosing) {
-      stationStopTimer = Math.max(0, stationStopTimer - dt);
-      if (stationStopTimer === 0) {
-        train.stopped = false;
-        stationChoosing = false;
-      }
-    }
-    const effectiveDt = slowMoActive ? (dt * 0.15) : dt;
-    updateTrain(effectiveDt);
-    updateEnergy(effectiveDt);
-    gTime += effectiveDt;
-  }
-
-  updateP(dt);
-
-  smokeT += dt;
-  if (smokeT > 0.08) {
-    smokeT = 0;
-    smoke();
-  }
-}
-
-function render() {
-  buttons = [];
-  ctx.fillStyle = '#0f1322';
-  ctx.fillRect(0, 0, CW, CH);
-
-  switch (gs) {
-    case STATES.MENU: drawMenu(); break;
-    case STATES.HOWTO: drawHowTo(); break;
-    case STATES.PREPARE:
-    case STATES.COUNT:
-    case STATES.PLAY:
-      drawGrid(); drawLoco(); drawParticles(); drawHUD();
-      if (cardPicking) {
-        drawCardChoiceOverlay();
-      }
-      break;
-    case STATES.OVER:
-      drawGrid(); drawLoco(); drawParticles(); drawHUD(); drawOverScreen();
-      break;
-    case STATES.WIN:
-      drawGrid(); drawLoco(); drawParticles(); drawHUD(); drawWinScreen();
-      break;
-    case STATES.PAUSE:
-      drawGrid(); drawLoco(); drawHUD(); drawPauseScreen();
-      break;
-  }
-}
-
-function loop(ts) {
-  const dt = lastT ? (ts - lastT) / 1000 : 0;
-  lastT = ts;
-  update(dt);
-  render();
-  requestAnimationFrame(loop);
-}
-
-// ── User Input & Controls ──
-canvas.addEventListener('mousemove', e => {
-  const r = canvas.getBoundingClientRect();
-  mouseX = (e.clientX - r.left) * (canvas.width / r.width);
-  mouseY = (e.clientY - r.top) * (canvas.height / r.height);
-  hoverCell = s2g(mouseX, mouseY);
-});
-
-canvas.addEventListener('click', e => {
-  const r = canvas.getBoundingClientRect();
-  const mx = (e.clientX - r.left) * (canvas.width / r.width);
-  const my = (e.clientY - r.top) * (canvas.height / r.height);
-
-  for (const b of buttons) {
-    if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
-      handleBtn(b.id);
-      return;
-    }
-  }
-
-  if ((gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    const { gx, gy } = s2g(mx, my);
-    place(gx, gy);
-  }
-});
-
-canvas.addEventListener('contextmenu', e => {
-  e.preventDefault();
-  if ((gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    selRot = (selRot + 1) % 4;
-  }
-});
-
-document.addEventListener('keydown', e => {
-  // Deck selection hotkeys: 1, 2, 3
-  if (e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1') {
-    selectedDeckIdx = 0;
-    selRot = 0;
-  }
-  if (e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2') {
-    selectedDeckIdx = 1;
-    selRot = 0;
-  }
-  if (e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3') {
-    selectedDeckIdx = 2;
-    selRot = 0;
-  }
-
-  // Key X: Swap / Recycle selected deck card for a fresh adaptive piece
-  if (e.code === 'KeyX' && (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    swapDeckCard();
-  }
-
-  // Key F: Toggle 2x Speed
-  if (e.code === 'KeyF' && (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE)) {
-    fastForward = !fastForward;
-  }
-
-  if (e.code === 'KeyR' && (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    selRot = (selRot + 1) % 4;
-  }
-  if (e.code === 'Enter') {
-    if (gs === STATES.PREPARE) handleBtn('start_train');
-    if (cardPicking && chosenCardIdx !== -1) handleBtn('card_resume');
-  }
-  if (e.code === 'Space') {
-    e.preventDefault();
-    if (gs === STATES.PLAY && energy > 0 && !cardPicking && !stationChoosing) slowing = true;
-    if (gs === STATES.PREPARE) handleBtn('start_train');
-    if (cardPicking && chosenCardIdx !== -1) handleBtn('card_resume');
-  }
-  if (e.code === 'Escape') {
-    if (gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) { prevGs = gs; gs = STATES.PAUSE; }
-    else if (gs === STATES.PAUSE) gs = prevGs;
-  }
-  if (e.code === 'KeyM' && gs !== STATES.MENU) {
-    returnToMenu();
-  }
-});
-
-document.addEventListener('keyup', e => {
-  if (e.code === 'Space') slowing = false;
-});
-
-function handleBtn(id) {
-  if (id === 'toggle_fast') {
-    fastForward = !fastForward;
-    return;
-  }
-
-  if (id === 'deck_swap') {
-    swapDeckCard();
-    return;
-  }
-
-  if (id.startsWith('select_deck_')) {
-    const idx = parseInt(id.replace('select_deck_', ''), 10);
-    if (selectedDeckIdx === idx) {
-      selRot = (selRot + 1) % 4;
-    } else {
-      selectedDeckIdx = idx;
-      selRot = 0;
-    }
-    return;
-  }
-
-  if (id.startsWith('choose_dir_')) {
-    const dir = parseInt(id.replace('choose_dir_', ''), 10);
-    setTrainExit(dir);
-    return;
-  }
-
-  if (id.startsWith('pick_card_')) {
-    const idx = parseInt(id.replace('pick_card_', ''), 10);
-    pickMysteryCard(idx);
-    return;
-  }
-
-  switch (id) {
-    case 'start':
-    case 'retry_new':
-      initGame();
-      gs = STATES.PREPARE;
-      break;
-    case 'retry_same':
-      resetGridTracks();
-      initTrain();
-      initDeck();
-      score = 0; placed = 0; energy = E_MAX; slowing = false; fastForward = false;
-      shields = { apar: false, begal: false, repair: false };
-      fireOn = false; fireCnt = 0; particles = [];
-      countdown = PREP_DELAY; gTime = 0;
-      slowMoActive = false; cardPicking = false; stationChoosing = false; chosenCardIdx = -1;
-      stationStopTimer = 0; statusMessage = ''; statusMessageTimer = 0;
-      overReason = '';
-      swapCooldown = 0;
-      revealFog(train.x, train.y);
-      gs = STATES.PREPARE;
-      break;
-    case 'reroll_map':
-      initGame();
-      gs = STATES.PREPARE;
-      break;
-    case 'start_train':
-      countdown = PREP_DELAY;
-      gs = STATES.COUNT;
-      break;
-    case 'station_depart':
-      train.stopped = false;
-      stationChoosing = false;
-      stationStopTimer = 0;
-      spawnP(g2sx(train.px) + CELL / 2, g2sy(train.py) + CELL / 2, '#42a5f5', 12);
-      break;
-    case 'card_resume':
-      resumeFromCard();
-      break;
-    case 'howto':
-      gs = STATES.HOWTO;
-      break;
-    case 'back':
-      returnToMenu();
-      break;
-    case 'resume':
-      gs = prevGs;
-      break;
-    case 'pause':
-      prevGs = gs;
-      gs = STATES.PAUSE;
-      break;
-  }
-}
-
-// Mobile Touch Controls
-canvas.addEventListener('touchstart', e => {
-  const r = canvas.getBoundingClientRect();
-  const tx = (e.touches[0].clientX - r.left) * (canvas.width / r.width);
-  const ty = (e.touches[0].clientY - r.top) * (canvas.height / r.height);
-
-  if (Math.sqrt((tx - 52) ** 2 + (ty - (CH - HUD_B / 2)) ** 2) < 35 && gs === STATES.PLAY && !cardPicking && !stationChoosing) {
-    slowing = true;
-    e.preventDefault();
-    return;
-  }
-
-  for (const b of buttons) {
-    if (tx >= b.x && tx <= b.x + b.w && ty >= b.y && ty <= b.y + b.h) {
-      handleBtn(b.id);
-      e.preventDefault();
-      return;
-    }
-  }
-
-  if ((gs === STATES.PLAY || gs === STATES.COUNT || gs === STATES.PREPARE) && !cardPicking) {
-    const { gx, gy } = s2g(tx, ty);
-    place(gx, gy);
-  }
-}, { passive: false });
-
-canvas.addEventListener('touchend', () => { slowing = false; });
-window.addEventListener('resize', resize);
-
-// ── Launch Engine ──
 initGame();
-gs = STATES.MENU;
-requestAnimationFrame(loop);
+
+})();

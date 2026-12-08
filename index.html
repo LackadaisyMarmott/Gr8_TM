@@ -1,29 +1,247 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="id">
-
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RailMaze: Express Logistics</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>RailMaze Express Logistics</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
-  <div id="game-container">
-    <canvas id="c"></canvas>
-    <div class="shortcut-bar">
-      <span><span class="kbd">1, 2, 3</span> Pilih Rel Dek</span>
-      <span><span class="kbd">R</span> Putar</span>
-      <span><span class="kbd">X</span> Tukar Rel</span>
-      <span><span class="kbd">F</span> Speed 2x</span>
-      <span><span class="kbd">Klik Kiri</span> Pasang / Putar Rel Map</span>
-      <span><span class="kbd">Space / Enter</span> Jalankan / Perlambat</span>
-      <span><span class="kbd">Esc</span> Jeda</span>
-      <span><span class="kbd">M</span> Menu Utama</span>
+<img class="backdrop" src="assets/BG_Trailmaze.png" alt="" aria-hidden="true">
+
+<main class="app" id="app">
+  <div class="stage" id="stage">
+    <img class="art" src="assets/BG_Trailmaze.png" width="1672" height="941" alt="RailMaze: Express Logistics. Lokomotif uap di stasiun berkabut." draggable="false">
+    <div class="fog" aria-hidden="true"><i></i><i></i></div>
+    <div class="glow" style="--x:70.0;--y:56.0;--s:13cqw" aria-hidden="true"></div>
+    <div class="glow" style="--x:90.4;--y:35.0;--s:8cqw" aria-hidden="true"></div>
+    <div class="glow" style="--x:93.0;--y:64.5;--s:7cqw" aria-hidden="true"></div>
+    <canvas id="fx" aria-hidden="true"></canvas>
+
+    <div class="menu-overlay">
+      <header class="hero-title">
+        <h1>RAILMAZE</h1>
+        <p class="sub">Express Logistics</p>
+        <p class="tag">Navigate the Unknown</p>
+      </header>
+      <nav class="menu-nav" aria-label="Menu utama">
+        <button class="btn primary menu-main" data-action="play">Play</button>
+        <button class="btn menu-main" data-action="howto">How to Play</button>
+        <button class="btn menu-main" data-action="settings">Settings</button>
+        <button class="btn menu-main" data-action="exit">Exit</button>
+      </nav>
     </div>
   </div>
 
-  <script src="game.js"></script>
-</body>
+  <div class="fallback" aria-label="Menu utama">
+    <button class="btn primary" data-action="play">Play</button>
+    <button class="btn" data-action="howto">How to Play</button>
+    <button class="btn" data-action="settings">Settings</button>
+    <button class="btn" data-action="exit">Exit</button>
+    <p>Putar perangkat ke mode lanskap untuk tampilan penuh.</p>
+  </div>
+</main>
 
+<!-- Level select -->
+<section class="overlay" id="p-play" hidden role="dialog" aria-modal="true" aria-labelledby="t-play">
+  <div class="panel">
+    <header><h2 id="t-play">Pilih Level</h2><button class="close" data-close aria-label="Tutup">&times;</button></header>
+    <div class="body">
+      <p class="lede">Raih minimal 1 bintang di sebuah level untuk membuka level berikutnya.</p>
+      <div id="levelList"></div>
+    </div>
+  </div>
+</section>
+
+<!-- How to play -->
+<section class="overlay" id="p-howto" hidden role="dialog" aria-modal="true" aria-labelledby="t-howto">
+  <div class="panel">
+    <header><h2 id="t-howto">How to Play</h2><button class="close" data-close aria-label="Tutup">&times;</button></header>
+    <div class="body">
+      <div class="tabs" role="tablist" aria-label="Panduan">
+        <button class="tab" role="tab" id="tab-0" aria-controls="tp-0" aria-selected="true">Dasar</button>
+        <button class="tab" role="tab" id="tab-1" aria-controls="tp-1" aria-selected="false" tabindex="-1">Beacon</button>
+        <button class="tab" role="tab" id="tab-2" aria-controls="tp-2" aria-selected="false" tabindex="-1">Kartu</button>
+        <button class="tab" role="tab" id="tab-3" aria-controls="tp-3" aria-selected="false" tabindex="-1">Kontrol</button>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="tp-0" aria-labelledby="tab-0">
+        <h4>Tujuan</h4>
+        <p>Antarkan lokomotif melewati labirin berkabut sampai Garis Finis, dengan sebanyak mungkin kontainer dan penumpang.</p>
+        <h4>Jalannya permainan</h4>
+        <ul>
+          <li>Kereta berjalan sendiri setelah jeda <b>5 detik</b>. Gunakan waktu itu untuk membaca beacon dan menyusun rel pembuka.</li>
+          <li>Ambil kepingan dari <b>Track Deck</b> (3 antrean), putar, lalu pasang di kotak kosong di depan lokomotif.</li>
+          <li>Klik persimpangan rel untuk mengubah arah wesel.</li>
+          <li>Tahan <b>Slowing</b> untuk memperlambat kereta 50% selama energi masih ada.</li>
+          <li>Salah pasang rel? Aktifkan <b>mode hapus</b>, lalu klik rel yang sudah kamu pasang. Rel kembali ke dek. Rel awal dan rel yang sudah dilewati kereta tidak bisa dibatalkan.</li>
+          <li>Kabut hanya membuka area 3&times;3 di sekitar lokomotif. Posisi beacon tetap terlihat.</li>
+        </ul>
+        <h4>Game over jika</h4>
+        <ul>
+          <li>Kereta menabrak dinding atau masuk ke kotak tanpa rel.</li>
+          <li>Lokomotif menabrak gerbong kontainernya sendiri.</li>
+          <li>Jumlah kontainer turun di bawah 0.</li>
+        </ul>
+        <h4>Skor</h4>
+        <p class="formula">Total Skor = (Sisa Kontainer &times; 500) + (Total Penumpang &times; 100) + (Sisa Rel di Dek &times; 50)</p>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="tp-1" aria-labelledby="tab-1" hidden>
+        <ul class="beacons">
+          <li style="--c:var(--blue)"><span class="dot"></span><div><b>Stasiun</b><br>Kereta berhenti 1,5 detik. Menambah 5 sampai 10 penumpang dan 1 kontainer.</div></li>
+          <li style="--c:var(--green)"><span class="dot"></span><div><b>Save Point</b><br>Menghapus semua status aktif, termasuk kebakaran. Jumlah kontainer dan penumpang tidak berubah.</div></li>
+          <li style="--c:var(--gold)"><span class="dot"></span><div><b>Challenge Area</b><br>Tanda tanya kuning atau ungu. Melintas di sini mengundi satu Random Card, baik atau buruk.</div></li>
+          <li style="--c:#ffffff"><span class="dot"></span><div><b>Garis Finis</b><br>Gerbang akhir berbendera kotak-kotak. Kontainer dan penumpang diubah menjadi skor. Di level akhir, gerbang baru terbuka setelah singgah di 2 sampai 3 stasiun.</div></li>
+        </ul>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="tp-2" aria-labelledby="tab-2" hidden>
+        <div class="cols">
+          <div class="col bad">
+            <h4>Kartu buruk</h4>
+            <p class="card-i"><b>Kena Begal</b><span>Kehilangan 50% penumpang dan 1 kontainer. Digagalkan oleh Anti-Begal.</span></p>
+            <p class="card-i"><b>Kebakaran Gerbong</b><span>Kehilangan 1 kontainer tiap 10 langkah. Padam oleh APAR Portable atau Save Point.</span></p>
+            <p class="card-i"><b>Kerusakan Mekanis</b><span>Langsung kehilangan 1 kontainer. Dicegah oleh Repairment Portable.</span></p>
+          </div>
+          <div class="col good">
+            <h4>Kartu baik</h4>
+            <p class="card-i"><b>APAR Portable</b><span>Pelindung sekali pakai. Memadamkan kebakaran otomatis.</span></p>
+            <p class="card-i"><b>Anti-Begal</b><span>Pelindung sekali pakai. Menggagalkan Kena Begal.</span></p>
+            <p class="card-i"><b>Repairment Portable</b><span>Pelindung sekali pakai. Mencegah Kerusakan Mekanis.</span></p>
+            <p class="card-i"><b>Lonjakan Penumpang</b><span>Langsung menambah 10 penumpang.</span></p>
+            <p class="card-i"><b>Ekstra Kontainer</b><span>Langsung menambah 1 kontainer.</span></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="tp-3" aria-labelledby="tab-3" hidden>
+        <div class="cols">
+          <div class="col">
+            <h4>Desktop</h4>
+            <dl class="keys">
+              <dt><kbd>Klik kiri</kbd></dt><dd>Pasang rel atau ubah arah wesel</dd>
+              <dt><kbd>Klik kanan</kbd> / <kbd>R</kbd></dt><dd>Putar rel sebelum dipasang</dd>
+              <dt><kbd>Spasi</kbd></dt><dd>Tahan untuk Slowing</dd>
+              <dt><kbd>F</kbd></dt><dd>Aktifkan / matikan kecepatan 2x</dd>
+              <dt><kbd>X</kbd> / <kbd>Shift</kbd>+klik</dt><dd>Mode hapus: batalkan rel yang sudah dipasang</dd>
+              <dt><kbd>Delete</kbd></dt><dd>Batalkan rel di bawah kursor</dd>
+              <dt><kbd>Esc</kbd></dt><dd>Menu jeda</dd>
+            </dl>
+          </div>
+          <div class="col">
+            <h4>Mobile</h4>
+            <dl class="keys">
+              <dt><kbd>Tap grid</kbd></dt><dd>Pasang rel atau ubah arah wesel</dd>
+              <dt><kbd>Tap dek</kbd></dt><dd>Putar kepingan rel di dek bawah</dd>
+              <dt><kbd>Tombol hapus</kbd></dt><dd>Nyalakan mode hapus, lalu tap rel yang sudah dipasang</dd>
+              <dt><kbd>Tahan Slow</kbd></dt><dd>Aktifkan Slowing lewat tombol di layar</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Settings -->
+<section class="overlay" id="p-settings" hidden role="dialog" aria-modal="true" aria-labelledby="t-settings">
+  <div class="panel narrow">
+    <header><h2 id="t-settings">Settings</h2><button class="close" data-close aria-label="Tutup">&times;</button></header>
+    <div class="body">
+      <div class="field">
+        <div class="field-top"><label for="bgm">Volume BGM</label><output id="bgm-o" for="bgm">50%</output></div>
+        <input type="range" id="bgm" min="0" max="100" step="1" value="50">
+      </div>
+      <div class="field">
+        <div class="field-top"><label for="sfx">Volume SFX</label><output id="sfx-o" for="sfx">80%</output></div>
+        <input type="range" id="sfx" min="0" max="100" step="1" value="80">
+      </div>
+      <div class="field switch-row">
+        <span class="lab" id="mute-l">Bisukan semua suara</span>
+        <button class="switch" id="mute" role="switch" aria-checked="false" aria-labelledby="mute-l"></button>
+      </div>
+      <p class="hint">Pengaturan tersimpan di browser ini.</p>
+    </div>
+    <footer><button class="btn primary" data-close>Selesai</button></footer>
+  </div>
+</section>
+
+<!-- Exit confirm -->
+<section class="overlay" id="p-exit" hidden role="dialog" aria-modal="true" aria-labelledby="t-exit">
+  <div class="panel narrow">
+    <header><h2 id="t-exit">Keluar Game</h2><button class="close" data-close aria-label="Tutup">&times;</button></header>
+    <div class="body center">
+      <p style="margin:0">Keluar dari RailMaze: Express Logistics? Progres level dan bintang tetap tersimpan di browser ini.</p>
+    </div>
+    <footer><button class="btn" data-close>Tetap main</button><button class="btn primary" id="exit-yes">Keluar</button></footer>
+  </div>
+</section>
+
+<!-- Goodbye -->
+<section class="overlay bye" id="p-bye" hidden role="dialog" aria-modal="true" aria-labelledby="t-bye">
+  <div class="wrap">
+    <h2 id="t-bye">Sampai jumpa di jalur berikutnya</h2>
+    <p>Terima kasih sudah memandu kereta lewat kabut Valoria.</p>
+    <button class="btn primary" id="bye-back">Kembali ke menu</button>
+  </div>
+</section>
+
+<section id="game" hidden aria-label="Permainan RailMaze">
+  <canvas id="gc" aria-label="Papan permainan"></canvas>
+  <div class="hud" id="hud">
+    <div class="hud-top">
+      <div class="gp cargo" role="group" aria-label="Muatan">
+        <span class="ci" title="Kontainer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="11" rx="1.5" fill="currentColor"/><path d="M7 7v11M12 7v11M17 7v11" stroke="#0a0e1a" stroke-width="1.2"/></svg></span><b id="h-cont" aria-label="Kontainer">2</b>
+        <span class="ci" title="Penumpang"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.6 2.7-5.5 6-5.5s6 1.9 6 5.5z"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14c3 0 5 1.6 5 4.6h-4"/></svg></span><b id="h-pass" aria-label="Penumpang">0</b>
+      </div>
+      <div class="gp status" id="h-status" aria-live="polite"></div>
+      <div class="right">
+        <div class="gp score"><small>Skor</small><b id="h-score">0</b></div>
+        <button class="gbtn fast" id="h-fast" aria-pressed="false" aria-label="Kecepatan 2x (F)" title="Kecepatan 2x (F)">1x</button>
+        <button class="gbtn" id="h-pause" aria-label="Jeda (Esc)"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      </div>
+    </div>
+    <div class="lvlbar"><span id="h-lvl">Level 1</span><span id="h-req"></span></div>
+    <div class="hud-bot">
+      <button class="slow" id="h-slow" aria-label="Slowing: tahan untuk memperlambat kereta">
+        <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="ring-bg"/><circle id="h-ring" cx="40" cy="40" r="34" class="ring" transform="rotate(-90 40 40)"/></svg>
+        <span>Slow</span><small id="h-en">100%</small>
+      </button>
+      <div class="deck gp" role="group" aria-label="Track Deck">
+        <div class="slots" id="h-slots"></div>
+        <div class="deck-foot">
+          <span class="deck-left">Sisa rel <b id="h-left">0</b></span>
+          <button class="gbtn sm" id="h-erase" aria-pressed="false" aria-label="Mode hapus: batalkan rel yang dipasang (X)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16l9-9a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-6 6H8z"/><path d="M12 20h8"/></svg></button>
+          <button class="gbtn sm" id="h-rot" aria-label="Putar rel terpilih (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="cdbig" id="g-cd" hidden aria-hidden="true"></div>
+  <div class="tip" id="g-tip" hidden></div>
+  <div class="rou" id="g-rou" hidden>
+    <div class="rou-card" id="g-rcard"><small>Challenge Area</small><div class="rou-name" id="g-rname">?</div><div class="rou-desc" id="g-rdesc"></div><div class="rou-msg" id="g-rmsg"></div></div>
+  </div>
+  <div class="overlay" id="g-pause" hidden role="dialog" aria-modal="true" aria-labelledby="g-pt">
+    <div class="panel narrow"><header><h2 id="g-pt">Jeda</h2></header>
+      <div class="body gstack"><button class="btn primary" id="gp-resume">Lanjutkan</button><button class="btn" id="gp-retry">Ulangi Level</button><button class="btn" id="gp-menu">Pilih Level</button></div>
+    </div>
+  </div>
+  <div class="overlay" id="g-result" hidden role="dialog" aria-modal="true" aria-labelledby="g-rt">
+    <div class="panel narrow"><header><h2 id="g-rt"></h2></header>
+      <div class="body" id="g-rbody"></div>
+      <footer id="g-rfoot"></footer>
+    </div>
+  </div>
+  <div class="gfade" id="g-fade"></div>
+</section>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+
+<script src="menu.js"></script>
+<script src="game.js"></script>
+</body>
 </html>

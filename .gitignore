@@ -1,0 +1,4 @@
+assets_old/
+*.zip
+.*.zip
+.DS_Store
