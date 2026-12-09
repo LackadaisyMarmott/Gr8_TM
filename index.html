@@ -2,7 +2,11 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0a0d16">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>RailMaze Express Logistics</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&display=swap">
   <link rel="stylesheet" href="style.css">
@@ -39,7 +43,6 @@
     <button class="btn" data-action="howto">How to Play</button>
     <button class="btn" data-action="settings">Settings</button>
     <button class="btn" data-action="exit">Exit</button>
-    <p>Putar perangkat ke mode lanskap untuk tampilan penuh.</p>
   </div>
 </main>
 
@@ -144,10 +147,13 @@
           <div class="col">
             <h4>Mobile</h4>
             <dl class="keys">
-              <dt><kbd>Tap grid</kbd></dt><dd>Pasang rel atau ubah arah wesel</dd>
-              <dt><kbd>Tap dek</kbd></dt><dd>Putar kepingan rel di dek bawah</dd>
+              <dt><kbd>Tap grid</kbd></dt><dd>Pasang rel atau ubah arah wesel (tahan sebentar untuk pratinjau)</dd>
+              <dt><kbd>Tap dek</kbd></dt><dd>Pilih atau putar kepingan rel di dek bawah</dd>
+              <dt><kbd>Tombol 1x/2x</kbd></dt><dd>Aktifkan / matikan kecepatan 2x</dd>
               <dt><kbd>Tombol hapus</kbd></dt><dd>Nyalakan mode hapus, lalu tap rel yang sudah dipasang</dd>
               <dt><kbd>Tahan Slow</kbd></dt><dd>Aktifkan Slowing lewat tombol di layar</dd>
+              <dt><kbd>Geser 1 jari</kbd></dt><dd>Geser kamera untuk mengintip jalur di depan</dd>
+              <dt><kbd>Cubit 2 jari</kbd></dt><dd>Perbesar atau perkecil tampilan peta</dd>
             </dl>
           </div>
         </div>
@@ -202,19 +208,21 @@
 <section id="game" hidden aria-label="Permainan RailMaze">
   <canvas id="gc" aria-label="Papan permainan"></canvas>
   <div class="hud" id="hud">
-    <div class="hud-top">
-      <div class="gp cargo" role="group" aria-label="Muatan">
-        <span class="ci" title="Kontainer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="11" rx="1.5" fill="currentColor"/><path d="M7 7v11M12 7v11M17 7v11" stroke="#0a0e1a" stroke-width="1.2"/></svg></span><b id="h-cont" aria-label="Kontainer">2</b>
-        <span class="ci" title="Penumpang"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.6 2.7-5.5 6-5.5s6 1.9 6 5.5z"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14c3 0 5 1.6 5 4.6h-4"/></svg></span><b id="h-pass" aria-label="Penumpang">0</b>
+    <div class="hud-head">
+      <div class="hud-top">
+        <div class="gp cargo" role="group" aria-label="Muatan">
+          <span class="ci" title="Kontainer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="11" rx="1.5" fill="currentColor"/><path d="M7 7v11M12 7v11M17 7v11" stroke="#0a0e1a" stroke-width="1.2"/></svg></span><b id="h-cont" aria-label="Kontainer">2</b>
+          <span class="ci" title="Penumpang"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.6 2.7-5.5 6-5.5s6 1.9 6 5.5z"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14c3 0 5 1.6 5 4.6h-4"/></svg></span><b id="h-pass" aria-label="Penumpang">0</b>
+        </div>
+        <div class="gp status" id="h-status" aria-live="polite"></div>
+        <div class="right">
+          <div class="gp score"><small>Skor</small><b id="h-score">0</b></div>
+          <button class="gbtn fast" id="h-fast" aria-pressed="false" aria-label="Kecepatan 2x (F)" title="Kecepatan 2x (F)">1x</button>
+          <button class="gbtn" id="h-pause" aria-label="Jeda (Esc)"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+        </div>
       </div>
-      <div class="gp status" id="h-status" aria-live="polite"></div>
-      <div class="right">
-        <div class="gp score"><small>Skor</small><b id="h-score">0</b></div>
-        <button class="gbtn fast" id="h-fast" aria-pressed="false" aria-label="Kecepatan 2x (F)" title="Kecepatan 2x (F)">1x</button>
-        <button class="gbtn" id="h-pause" aria-label="Jeda (Esc)"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
-      </div>
+      <div class="lvlbar"><span id="h-lvl">Level 1</span><span id="h-req"></span></div>
     </div>
-    <div class="lvlbar"><span id="h-lvl">Level 1</span><span id="h-req"></span></div>
     <div class="hud-bot">
       <button class="slow" id="h-slow" aria-label="Slowing: tahan untuk memperlambat kereta">
         <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="ring-bg"/><circle id="h-ring" cx="40" cy="40" r="34" class="ring" transform="rotate(-90 40 40)"/></svg>

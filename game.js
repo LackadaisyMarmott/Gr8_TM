@@ -333,6 +333,7 @@ function newGame(L){
     stationsVisited:0,steps:0,
     deck:lvl.deck.slice(),slots:[null,null,null],sel:0,placed:0,mine:{},visited:{},erase:false,
     rou:null,cam:{x:lvl.fin%n+.5,y:((lvl.fin/n)|0)+.5},hover:null,
+    panX:0,panY:0,panHold:0,panning:false,zoomMul:1,
     flash:{}, uiDirty:true
   };
   S.visited[sy*n+sx]=1;
@@ -378,20 +379,21 @@ function rotateSlot(i){
   if(!S)return; if(i==null)i=S.sel; var s=S.slots[i]; if(!s)return;
   s.m=rotMask(s.m); S.uiDirty=true; sfx('rotate');
 }
+function haptic(p){try{if(navigator.vibrate)navigator.vibrate(p)}catch(_){}}
 function placeAt(x,y){
   if(!canAct())return 'x';
   var n=S.n; if(x<0||y<0||x>=n||y>=n)return 'x';
   var i=y*n+x, L=S.loco;
-  if(S.rail[i]&&popc(S.rail[i])===3){S.sw[i]^=1;sfx('switch');S.flash[i]=.35;return 'switch'}
+  if(S.rail[i]&&popc(S.rail[i])===3){S.sw[i]^=1;sfx('switch');haptic(10);S.flash[i]=.35;return 'switch'}
   if(S.rail[i]||S.beac[i]||i===S.lvl.fin||(x===L.x&&y===L.y))return 'x';
-  var sl=S.slots[S.sel]; if(!sl){sfx('deny');return 'x'}
+  var sl=S.slots[S.sel]; if(!sl){sfx('deny');haptic(25);return 'x'}
   if(S.wall[i]){
     S.slots[S.sel]=null; S.known[i]=1; S.flash[i]=.5; refill();
-    sfx('deny'); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Dinding! Rel terbuang','#e5705d'); return 'wall';
+    sfx('deny'); haptic(35); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Dinding! Rel terbuang','#e5705d'); return 'wall';
   }
   S.rail[i]=sl.m; S.mine[i]=sl.t; S.slots[S.sel]=null; S.placed++; S.flash[i]=.3; refill();
   for(var k=0;k<3;k++){var j=(S.sel+k)%3; if(S.slots[j]){S.sel=j;break}}
-  sfx('place'); burst(x+.5,y+.5,'spark'); return 'placed';
+  sfx('place'); haptic(10); burst(x+.5,y+.5,'spark'); return 'placed';
 }
 /* Batalkan rel yang dipasang pemain: kepingan kembali ke dek (sisa rel tetap terhitung di skor).
    Tidak berlaku untuk rel awal, rel yang pernah dilewati kereta, atau petak yang sedang dilewati. */
@@ -399,11 +401,11 @@ function eraseAt(x,y){
   if(!canAct())return 'x';
   var n=S.n; if(x<0||y<0||x>=n||y>=n)return 'x';
   var i=y*n+x,L=S.loco,t=S.mine[i];
-  if(!t){ if(S.rail[i]){sfx('deny');popText(x+.5,y+.5,'Rel awal tidak bisa dibatalkan','#e5705d');return 'fixed'} return 'x' }
-  if(S.visited[i]||(x===L.x&&y===L.y)||(L.moving&&x===L.tx&&y===L.ty)){sfx('deny');popText(x+.5,y+.5,'Sedang dilewati kereta','#e5705d');return 'busy'}
+  if(!t){ if(S.rail[i]){sfx('deny');haptic(25);popText(x+.5,y+.5,'Rel awal tidak bisa dibatalkan','#e5705d');return 'fixed'} return 'x' }
+  if(S.visited[i]||(x===L.x&&y===L.y)||(L.moving&&x===L.tx&&y===L.ty)){sfx('deny');haptic(25);popText(x+.5,y+.5,'Sedang dilewati kereta','#e5705d');return 'busy'}
   S.rail[i]=0; S.sw[i]=0; delete S.mine[i]; S.placed--; S.flash[i]=.3;
   S.deck.unshift(t); refill();
-  sfx('undo'); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Rel dibatalkan','#f6d78a'); return 'erased';
+  sfx('undo'); haptic(12); burst(x+.5,y+.5,'dust'); popText(x+.5,y+.5,'Rel dibatalkan','#f6d78a'); return 'erased';
 }
 
 /* ---------- gerak kereta ---------- */
@@ -411,11 +413,11 @@ function crash(reason,x,y){
   if(S.phase==='crash')return false;
   var p=locoPos(); S.phase='crash'; S.reason=reason; S.endT=1.25; S.slowing=false; S.fast=false;
   if(x!=null&&S.wall[y*S.n+x])S.known[y*S.n+x]=1;
-  burst(p.x,p.y,'boom'); shake(.5); sfx('crash'); return false;
+  burst(p.x,p.y,'boom'); shake(.5); sfx('crash'); haptic([40,30,60]); return false;
 }
 function loseGame(reason){
   if(S.phase==='crash')return;
-  var p=locoPos(); S.phase='crash'; S.reason=reason; S.endT=1.0; S.slowing=false; S.fast=false; burst(p.x,p.y,'boom'); shake(.35); sfx('crash');
+  var p=locoPos(); S.phase='crash'; S.reason=reason; S.endT=1.0; S.slowing=false; S.fast=false; burst(p.x,p.y,'boom'); shake(.35); sfx('crash'); haptic([40,30,60]);
 }
 function validate(){
   var L=S.loco,x=L.tx,y=L.ty,n=S.n;
@@ -724,11 +726,23 @@ function makeFog(){
 
 function render(dt){
   if(!S||!g)return;
-  var z=zoomOf(),n=S.n,L=S.loco,hp=locoPos(),vx=Math.floor(hp.x),vy=Math.floor(hp.y);
+  var z=Math.max(28,Math.min(110,zoomOf()*(S.zoomMul||1))),n=S.n,L=S.loco,hp=locoPos(),vx=Math.floor(hp.x),vy=Math.floor(hp.y);
   /* kamera */
   var fx=S.lvl.fin%n+.5,fy=((S.lvl.fin/n)|0)+.5,tx,ty;
   if(S.phase==='preview'){var e=S.pv*S.pv*(3-2*S.pv);tx=fx+(hp.x-fx)*e;ty=fy+(hp.y-fy)*e;S.cam.x=tx;S.cam.y=ty}
-  else{tx=hp.x;ty=hp.y;var k=Math.min(1,dt*5);S.cam.x+=(tx-S.cam.x)*k;S.cam.y+=(ty-S.cam.y)*k}
+  else{
+    if(S.panHold>0){
+      if(!S.panning)S.panHold=Math.max(0,S.panHold-dt);
+    }else if(S.panX||S.panY){
+      var pk=Math.min(1,dt*4);
+      S.panX*=(1-pk); S.panY*=(1-pk);
+      if(Math.abs(S.panX)<.01)S.panX=0;
+      if(Math.abs(S.panY)<.01)S.panY=0;
+    }
+    tx=hp.x+(S.panX||0); ty=hp.y+(S.panY||0);
+    var k=S.panning?1:Math.min(1,dt*5);
+    S.cam.x+=(tx-S.cam.x)*k; S.cam.y+=(ty-S.cam.y)*k;
+  }
   var hw=CW/2/z,hh=CH/2/z,cx=S.cam.x,cy=S.cam.y;
   cx=hw*2>=n+2?n/2:Math.max(hw-1,Math.min(n-hw+1,cx)); cy=hh*2>=n+2?n/2:Math.max(hh-1,Math.min(n-hh+1,cy));
   S.view={x:cx,y:cy,z:z};
@@ -804,23 +818,24 @@ function drawSwitch(m,x,y,i){
 }
 
 /* ===================== RailMaze: input, HUD, layar hasil, loop ===================== */
-var gameEl,H={},lastHud={},ended=false,curLevel=1,raf=0,lastT=0,goT=0;
+var gameEl,H={},lastHud={},ended=false,curLevel=1,raf=0,lastT=0,goT=0,clearTouch=function(){};
 function $g(id){return document.getElementById(id)}
 function ldj(k,d){try{var v=JSON.parse(localStorage.getItem(k));return v&&typeof v==='object'?v:d}catch(e){return d}}
 function svj(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function fmt(v){return (v|0).toLocaleString('id-ID')}
 
+var isTouch=!!(window.matchMedia&&matchMedia('(pointer: coarse)').matches);
 var REASONS={
   wall:['Kereta menabrak dinding labirin.','Dinding tersembunyi di balik kabut. Setelah menabrak, dinding itu tampil di peta.'],
-  norail:['Kereta melaju ke petak tanpa rel.','Pasang rel di depan lokomotif sebelum kereta tiba. Tahan Spasi untuk memperlambat.'],
+  norail:['Kereta melaju ke petak tanpa rel.',isTouch?'Pasang rel di depan lokomotif sebelum kereta tiba. Tahan tombol Slow untuk memperlambat.':'Pasang rel di depan lokomotif sebelum kereta tiba. Tahan Spasi untuk memperlambat.'],
   derail:['Rel tidak tersambung dengan arah kereta.','Putar rel sebelum dipasang agar ujungnya bertemu dengan rel sebelumnya.'],
   self:['Lokomotif menabrak rangkaian kontainernya sendiri.','Hindari jalur yang berputar kembali memotong rangkaian gerbong.'],
   minus:['Jumlah kontainer di bawah 0.','Hindari Challenge Area bila kontainer tinggal sedikit, dan singgahi stasiun untuk menambah kontainer.'],
   gate:['Garis finis masih tertutup.','Singgahi stasiun yang dibutuhkan lebih dulu. Hitungannya ada di bawah judul level.']
 };
 var TIPS={
-  1:{countdown:'Klik petak kosong di depan lokomotif untuk memasang rel. Klik kanan atau tombol R memutar rel.',running:'Pasang rel sebelum kereta tiba. Tahan Spasi atau tombol Slow untuk memperlambat kereta.'},
-  2:{countdown:'Singgahi stasiun biru untuk menambah penumpang dan 1 kontainer.',running:'Salah pasang rel? Tekan X atau tombol hapus, lalu klik rel yang baru dipasang untuk membatalkannya.'},
+  1:{countdown:isTouch?'Ketuk petak kosong di depan lokomotif untuk memasang rel. Ketuk rel di dek atau tombol putar untuk memutar.':'Klik petak kosong di depan lokomotif untuk memasang rel. Klik kanan atau tombol R memutar rel.',running:isTouch?'Pasang rel sebelum kereta tiba. Tahan tombol Slow untuk memperlambat, atau geser 1 jari untuk mengintip jalur.':'Pasang rel sebelum kereta tiba. Tahan Spasi atau tombol Slow untuk memperlambat kereta.'},
+  2:{countdown:'Singgahi stasiun biru untuk menambah penumpang dan 1 kontainer.',running:isTouch?'Salah pasang rel? Ketuk tombol hapus, lalu ketuk rel yang baru dipasang untuk membatalkannya.':'Salah pasang rel? Tekan X atau tombol hapus, lalu klik rel yang baru dipasang untuk membatalkannya.'},
   3:{countdown:'Tanda tanya mengundi Random Card. Lampu hijau membersihkan semua status.',running:'Kabut hanya membuka area 3×3 di sekitar lokomotif. Ikuti cahaya beacon.'},
   6:{countdown:'Kartu Kebakaran dan Kena Begal mulai muncul. Save Point menghapus api.',running:''},
   9:{countdown:'Garis finis baru terbuka setelah singgah di beberapa stasiun.',running:''}
@@ -871,7 +886,7 @@ function updateHUD(force){
       if(S.items.anti)h+='<span class="chip shield" title="Anti-Begal">'+ICON_SHIELD+'<span>Anti-Begal</span></span>';
       if(S.items.repair)h+='<span class="chip shield" title="Repairment Portable">'+ICON_SHIELD+'<span>Repair</span></span>';
     }
-    if(S.erase&&phase!=='preview')h+='<span class="chip erase">Mode hapus · klik rel yang dipasang</span>';
+    if(S.erase&&phase!=='preview')h+='<span class="chip erase">'+(isTouch?'Mode hapus · ketuk rel yang dipasang':'Mode hapus · klik rel yang dipasang')+'</span>';
     H.status.innerHTML=h;
   }
   if(lastHud.er!==!!S.erase){
@@ -921,7 +936,7 @@ function startLevel(L){
   fade(true,function(){
     var app=$g('app'),bd=document.querySelector('.backdrop'); if(app)app.hidden=true; if(bd)bd.hidden=true;
     gameEl.hidden=false; resize();
-    P.length=0;TX.length=0;TRK=[];
+    P.length=0;TX.length=0;TRK=[]; clearTouch();
     newGame(L); ended=false; lastHud={}; goT=0; hideOverlays();
     updateHUD(true); GA.start(L); cv.focus&&cv.focus({preventScroll:true});
     fade(false);
@@ -930,17 +945,19 @@ function startLevel(L){
 }
 function toMenu(){
   fade(true,function(){
-    gameEl.hidden=true; hideOverlays(); S=null; window.RailMaze.inGame=false; GA.stop();
+    clearTouch(); gameEl.hidden=true; hideOverlays(); S=null; window.RailMaze.inGame=false; GA.stop();
     var app=$g('app'),bd=document.querySelector('.backdrop'); if(app)app.hidden=false; if(bd)bd.hidden=false;
+    window.dispatchEvent(new Event('resize'));
     window.RailMaze.openLevels(); fade(false);
   });
 }
 function setPause(p){
   if(!S||ended||S.phase==='crash'||S.phase==='won')return;
-  S.paused=p; S.hold=false; $g('g-pause').hidden=!p; if(p)$g('gp-resume').focus();
+  if(p)clearTouch();
+  S.paused=p; S.hold=false; S.panning=false; S.hover=null; $g('g-pause').hidden=!p; if(p)$g('gp-resume').focus();
 }
 function endGame(won){
-  ended=true; S.hold=false; S.paused=false;
+  clearTouch(); ended=true; S.hold=false; S.paused=false;
   var L=curLevel,body='',foot='',title,f=S.final;
   var rb=$g('g-rbody'),rf=$g('g-rfoot');
   if(won){
@@ -990,18 +1007,92 @@ function initGame(){
   gameEl=$g('game'); cv=$g('gc'); g=cv.getContext('2d');
   H={cont:$g('h-cont'),pass:$g('h-pass'),score:$g('h-score'),status:$g('h-status'),lvl:$g('h-lvl'),req:$g('h-req'),slow:$g('h-slow'),ring:$g('h-ring'),en:$g('h-en'),slots:$g('h-slots'),left:$g('h-left'),cd:$g('g-cd'),tip:$g('g-tip'),rou:$g('g-rou'),rcard:$g('g-rcard'),rname:$g('g-rname'),rdesc:$g('g-rdesc'),rmsg:$g('g-rmsg'),fade:$g('g-fade'),erase:$g('h-erase'),fast:$g('h-fast')};
   cv.tabIndex=-1;
+  var ptrs={}, ptrCount=0, tapStart=null, dragMoved=false, pinched=false, pinchDist=0, pinchZoom=1;
+  clearTouch=function(){ptrs={};ptrCount=0;tapStart=null;dragMoved=false;pinched=false;if(S){S.panning=false;S.hover=null}};
+  function clampPan(){
+    if(!S)return;
+    var hp=locoPos(), n=S.n;
+    S.panX=Math.max(-hp.x,Math.min(n-hp.x,S.panX));
+    S.panY=Math.max(-hp.y,Math.min(n-hp.y,S.panY));
+  }
   cv.addEventListener('pointerdown',function(e){
     if(!S||S.paused)return; e.preventDefault();
     if(S.phase==='preview'){skipPreview();return}
-    if(e.pointerType==='mouse'&&e.button===2){rotateSlot();return}
-    if(e.pointerType==='mouse'&&e.button!==0)return;
-    var c=cellAt(e); if(!c)return;
-    if(e.pointerType==='mouse')S.hover=c;
-    if(S.erase||(e.pointerType==='mouse'&&e.shiftKey)){eraseAt(c.x,c.y);return}
-    placeAt(c.x,c.y);
+    if(e.pointerType==='mouse'){
+      if(e.button===2){rotateSlot();return}
+      if(e.button!==0)return;
+      var c=cellAt(e); if(!c)return;
+      S.hover=c;
+      if(S.erase||e.shiftKey){eraseAt(c.x,c.y);return}
+      placeAt(c.x,c.y);
+      return;
+    }
+    try{cv.setPointerCapture(e.pointerId)}catch(_){}
+    ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+    ptrCount=Object.keys(ptrs).length;
+    if(ptrCount===1){
+      tapStart={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY};
+      dragMoved=false; pinched=false;
+      S.hover=cellAt(e);
+    }else if(ptrCount===2){
+      var ks=Object.keys(ptrs), a=ptrs[ks[0]], b=ptrs[ks[1]];
+      pinchDist=Math.hypot(b.x-a.x,b.y-a.y)||1;
+      pinchZoom=S.zoomMul||1;
+      pinched=true; dragMoved=true; S.panning=false; S.hover=null;
+    }
   });
-  cv.addEventListener('pointermove',function(e){if(S&&e.pointerType==='mouse')S.hover=cellAt(e)});
-  cv.addEventListener('pointerleave',function(){if(S)S.hover=null});
+  cv.addEventListener('pointermove',function(e){
+    if(!S)return;
+    if(e.pointerType==='mouse'){S.hover=cellAt(e);return}
+    if(S.paused||!ptrs[e.pointerId])return;
+    ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+    if(ptrCount>=2){
+      var ks=Object.keys(ptrs), a=ptrs[ks[0]], b=ptrs[ks[1]];
+      var d=Math.hypot(b.x-a.x,b.y-a.y)||1;
+      S.zoomMul=Math.max(.65,Math.min(1.65,pinchZoom*(d/pinchDist)));
+      S.panHold=1.8;
+      return;
+    }
+    if(ptrCount===1&&tapStart&&!pinched){
+      var dist=Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y);
+      if(!dragMoved&&dist>14){dragMoved=true;S.hover=null;S.panning=true}
+      if(dragMoved){
+        var z=(S.view&&S.view.z)||zoomOf();
+        S.panX-=(e.clientX-tapStart.lastX)/z;
+        S.panY-=(e.clientY-tapStart.lastY)/z;
+        clampPan();
+        S.panHold=1.8;
+      }else{
+        S.hover=cellAt(e);
+      }
+      tapStart.lastX=e.clientX; tapStart.lastY=e.clientY;
+    }
+  });
+  function onTouchEnd(e,cancelled){
+    if(e.pointerType==='mouse')return;
+    if(!ptrs[e.pointerId])return;
+    delete ptrs[e.pointerId];
+    ptrCount=Object.keys(ptrs).length;
+    if(!cancelled&&S&&!S.paused&&ptrCount===0&&!dragMoved&&!pinched){
+      var c=cellAt(e);
+      if(c){
+        if(S.erase)eraseAt(c.x,c.y); else placeAt(c.x,c.y);
+      }
+    }
+    if(ptrCount===0){
+      tapStart=null; dragMoved=false; pinched=false;
+      if(S){S.panning=false;S.hover=null}
+    }else if(ptrCount===1){
+      var k=Object.keys(ptrs)[0];
+      tapStart={x:ptrs[k].x,y:ptrs[k].y,lastX:ptrs[k].x,lastY:ptrs[k].y};
+      dragMoved=true;
+      if(S)S.panning=false;
+    }
+  }
+  cv.addEventListener('pointerup',function(e){onTouchEnd(e,false)});
+  cv.addEventListener('pointercancel',function(e){onTouchEnd(e,true)});
+  cv.addEventListener('lostpointercapture',function(e){onTouchEnd(e,true)});
+  cv.addEventListener('pointerleave',function(e){if(S&&e.pointerType==='mouse')S.hover=null});
   cv.addEventListener('contextmenu',function(e){e.preventDefault()});
   H.slots.addEventListener('click',function(e){
     var b=e.target.closest('.slot[data-i]'); if(!b||!S||S.paused)return; var i=+b.getAttribute('data-i');
@@ -1037,9 +1128,11 @@ function initGame(){
     if(k==='1'||k==='2'||k==='3'){selectSlot(+k-1)}
   },true);
   document.addEventListener('keyup',function(e){if(S&&(e.key===' '||e.code==='Space'))S.hold=false},true);
-  document.addEventListener('visibilitychange',function(){if(document.hidden&&S&&!gameEl.hidden)setPause(true)});
-  window.addEventListener('blur',function(){if(S)S.hold=false});
+  document.addEventListener('visibilitychange',function(){if(document.hidden&&S&&!gameEl.hidden){clearTouch();setPause(true)}});
+  window.addEventListener('blur',function(){clearTouch();if(S)S.hold=false});
   if(window.ResizeObserver)new ResizeObserver(resize).observe(cv); else window.addEventListener('resize',resize);
+  window.addEventListener('orientationchange',function(){setTimeout(resize,120)});
+  if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
   window.RailMaze.onStartLevel=function(d){startLevel(d.level)};
   /* kait uji (dev): dipakai skrip pengujian otomatis, tidak memengaruhi permainan */
   window.RailMaze.dev={state:function(){return S},G:G,placeAt:placeAt,selectSlot:selectSlot,skipPreview:skipPreview,eraseAt:eraseAt,toggleErase:toggleErase,toggleFast:toggleFast,GA:GA,

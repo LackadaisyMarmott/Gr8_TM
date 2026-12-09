@@ -75,7 +75,12 @@
       start:function(){env('sawtooth',160,420,.35,.12); env('triangle',640,960,.3,.1)}
     };
   })();
-  ['pointerdown','keydown'].forEach(function(ev){document.addEventListener(ev,function f(){A.unlock();document.removeEventListener(ev,f,true)},true)});
+  ['pointerdown','touchstart','touchend','click','keydown'].forEach(function(ev){
+    document.addEventListener(ev,function(){
+      var c=A.ctx();
+      if(!c||c.state==='suspended')A.unlock();
+    },true);
+  });
 
   /* ---------- toast ---------- */
   var toastEl=$('#toast'), toastT;
@@ -126,7 +131,7 @@
   }
   if(curtainBtn){
     curtainBtn.addEventListener('click',openCurtain);
-    curtainBtn.addEventListener('pointerenter',A.tick);
+    curtainBtn.addEventListener('pointerenter',function(e){if(e.pointerType==='mouse')A.tick()});
     try{curtainBtn.focus()}catch(e){}
   }
 
@@ -141,7 +146,7 @@
     var b=e.target.closest('[data-action]'); if(!b)return;
     A.click(); (actions[b.getAttribute('data-action')]||function(){})();
   });
-  $$('.hot,.menu-main,.fallback .btn').forEach(function(b){b.addEventListener('pointerenter',A.tick)});
+  $$('.hot,.menu-main,.fallback .btn').forEach(function(b){b.addEventListener('pointerenter',function(e){if(e.pointerType==='mouse')A.tick()})});
 
   $('#exit-yes').addEventListener('click',function(){A.click();closeCurtain()});
   $('#bye-back').addEventListener('click',function(){A.open();closeTop();var p=$('.menu-main');if(p)p.focus()});
